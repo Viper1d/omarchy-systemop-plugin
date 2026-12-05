@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "viper1d.systemop",
   "name": "SystemOP",
-  "version": "0.1.6",
+  "version": "1.00",
   "author": "Viper1d",
   "license": "MIT",
   "description": "One-click system maintenance, cache cleanup, Omarchy-safe updates, and Snapper snapshot pruning in the Omarchy bar.",
