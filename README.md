@@ -18,7 +18,7 @@ Pure-QML bar widget and keyboard-driven maintenance panel for the [Omarchy](http
   2. **Update mise Tools:** Upgrades active `mise`-managed CLI tools.
   3. **System, AUR & Firmware Updates:** Pre-update Snapper snapshot, keyring refresh (`omarchy-keyring` & `archlinux-keyring`), `OMARCHY_UPDATE_PACMAN=1 pacman -Syu` in a systemd scope, orphan removal, AUR updates, Omarchy migrations, and `fwupdmgr` check.
   4. **Pacman Cache & Journal Cleanup:** `paccache -rk0` / `-ruk0` and systemd journal vacuum (`7d` / `50 MB`).
-  5. **Prune Snapper Snapshots:** Deletes old Snapper snapshots (keeping latest and booted) and syncs Limine boot entries.
+  5. **Prune Snapper Snapshots *(off by default)*:** Scoped to explicitly selected Snapper configurations (defaults to `root` only), prunes only older automatic (`number`/`timeline`) snapshots while preserving manual snapshots, `important=yes`, the booted snapshot, and the latest automatic snapshot. Requires a preview and confirmation of the exact snapshot IDs before deletion, rechecks for plan drift at execution time, reports actual deletion results, and syncs Limine boot entries.
   6. **SSD TRIM & System Health:** Runs `fstrim -av` and verifies `btrfs device stats /`, `pacman -Dk`, and systemd units.
 - **Omarchy Native:** Uses `KeyboardPanel` (with Polkit focus yielding during `pkexec`), `Style` & `Color` tokens, `PlainText` UI safety, and live translations (`en`, `sv`, `da`).
 
@@ -29,6 +29,19 @@ Install directly from GitHub with the Omarchy CLI and add the widget to your bar
 ```sh
 omarchy plugin install https://github.com/Viper1d/omarchy-systemop-plugin
 omarchy bar put viper1d.systemop --section right
+```
+
+### Trusted Privileged Helpers
+
+SystemOP never passes user-writable temporary scripts to `pkexec`. Privileged operations use root-owned helpers (`0755`, `root:root`) installed under `/usr/lib/systemop/`:
+
+- `/usr/lib/systemop/systemop-snapshot-preview` — strictly read-only Snapper preview accepting only validated configuration names (falls back to root-owned `/usr/bin/snapper` when absent).
+- `/usr/lib/systemop/systemop-maintenance` — privileged maintenance helper accepting only validated task flags and approved `--snapshots-plan <cfg:ids>` data arguments.
+
+If you installed the [SystemOP Arch package](https://github.com/Viper1d/systemop), these helpers are already installed. For standalone plugin installs, install them once from the plugin directory:
+
+```sh
+~/.config/omarchy/plugins/viper1d.systemop/bin/install-helpers
 ```
 
 ### Uninstall
@@ -59,6 +72,14 @@ omarchy-shell viper1d.systemop open
 omarchy-shell viper1d.systemop close
 omarchy-shell viper1d.systemop refresh
 ```
+
+## Latest Changes & Updates
+
+- **v0.1.6 — Trusted Root-Owned Helpers:** Replaced temporary user-writable `pkexec` shell scripts with separate root-owned helpers (`/usr/lib/systemop/systemop-snapshot-preview` for read-only previews and `/usr/lib/systemop/systemop-maintenance` for maintenance) verified for `root:root` ownership and non-writable permissions before elevation.
+- **v0.1.5 — Mandatory Preview & Plan Drift Recheck:** Blocked snapshot deletion until every selected config has been previewed (adding a dedicated read-only **Load Preview (Admin)** action for root-only configs), enforced deletion of approved IDs only, and aborted with a new confirmation prompt if the snapshot list changes before deletion.
+- **v0.1.4 — Scoped Configs, Retention Policy & Result Reporting:** Added explicit Snapper configuration selector chips, preserved manually retained (`cleanup` unset) and `important=yes` snapshots alongside booted/latest snapshots, added pre-authorization plan review, and reported actual per-snapshot deletion successes and failures.
+- **v0.1.3 — Safer Defaults:** Turned **Prune Snapper Snapshots** off by default.
+- **v0.1.2 — Vertical Bar Support:** Added explicit vertical bar layout handling in `BarWidget.qml`.
 
 ## License
 
