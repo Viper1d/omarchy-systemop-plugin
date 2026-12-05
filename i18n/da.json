@@ -46,7 +46,7 @@
   "task.pkg_journal.title": "Ryd Pacman-cache og journal",
   "task.pkg_journal.desc": "Ryd pacmans pakkecache og komprimer systemd-journaler (7 dage / 50 MB)",
   "task.snapshots.title": "Ryd Snapper-snapshots",
-  "task.snapshots.desc": "Slet alle Snapper-snapshots undtagen det nyeste og synkroniser Limine-opstartsposter",
+  "task.snapshots.desc": "Ryd ældre automatiske snapshots i valgte konfigurationer (bevarer manuelle, vigtige, opstartet & nyeste)",
   "task.trim_health.title": "SSD TRIM og systemsundhed",
   "task.trim_health.desc": "Kør SSD TRIM og kontroller Btrfs-enhedsstatus, pacman-database og systemd-tjenester",
   "status.ready": "Space kør · 1–6 skift · R opdater · L log",
@@ -66,5 +66,17 @@
   "status.completedWarn": "Færdig med advarsler",
   "status.failed": "Fejlede",
   "polkit.reason": "SystemOP kræver administratoradgang for at køre systemvedligeholdelse",
-  "log.empty": "Ingen output endnu."
+  "log.empty": "Ingen output endnu.",
+  "snapshots.configsLabel": "Konfigurationer:",
+  "snapshots.noConfigs": "Ingen Snapper-konfigurationer fundet",
+  "plan.title": "Oprydningsplan for snapshots — gennemgå før godkendelse",
+  "plan.policy": "Kun ældre automatiske (number/timeline) snapshots i de valgte konfigurationer slettes. Manuelle snapshots (uden cleanup-algoritme), important=yes, opstartet snapshot og det nyeste automatiske snapshot bevares altid.",
+  "plan.loading": "Undersøger valgte Snapper-konfigurationer...",
+  "plan.noConfigs": "Vælg mindst én Snapper-konfiguration ovenfor før du fortsætter.",
+  "plan.snapperMissing": "Snapper er ikke installeret på dette system.",
+  "plan.entryDelete": "%1: slet %2 (bevarer %3)",
+  "plan.entryClean": "%1: intet at slette (%2 bevares)",
+  "plan.entryNeedsAuth": "%1: snapshot-listen kræver administratoradgang — opbevaringsfilteret anvendes efter godkendelse",
+  "plan.cancel": "Annuller",
+  "plan.confirm": "Bekræft og godkend"
 }

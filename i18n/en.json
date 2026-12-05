@@ -46,7 +46,7 @@
   "task.pkg_journal.title": "Pacman Cache & Journal Cleanup",
   "task.pkg_journal.desc": "Clear pacman package cache and vacuum systemd journal (7 days / 50 MB)",
   "task.snapshots.title": "Prune Snapper Snapshots",
-  "task.snapshots.desc": "Delete all Snapper snapshots except the latest and sync Limine boot entries",
+  "task.snapshots.desc": "Prune older automatic snapshots in selected configs (preserves manual, important, booted & latest)",
   "task.trim_health.title": "SSD TRIM & System Health",
   "task.trim_health.desc": "Run SSD TRIM and verify Btrfs device stats, pacman database, and systemd units",
   "status.ready": "Space to run · 1–6 toggle · R refresh · L log",
@@ -66,5 +66,17 @@
   "status.completedWarn": "Completed with warnings",
   "status.failed": "Failed",
   "polkit.reason": "SystemOP needs administrator access to run system maintenance",
-  "log.empty": "No output yet."
+  "log.empty": "No output yet.",
+  "snapshots.configsLabel": "Configs:",
+  "snapshots.noConfigs": "No Snapper configs found",
+  "plan.title": "Snapshot Cleanup Plan — Review Before Authorization",
+  "plan.policy": "Only older automatic (number/timeline) snapshots in the selected configs will be deleted. Manual snapshots (no cleanup algorithm), important=yes, booted snapshot, and the latest automatic snapshot are always preserved.",
+  "plan.loading": "Inspecting selected Snapper configurations...",
+  "plan.noConfigs": "Select at least one Snapper configuration above before continuing.",
+  "plan.snapperMissing": "Snapper is not installed on this system.",
+  "plan.entryDelete": "%1: prune %2 (preserve %3)",
+  "plan.entryClean": "%1: nothing to prune (%2 preserved)",
+  "plan.entryNeedsAuth": "%1: snapshot list requires admin access — retention filter will be applied after authorization",
+  "plan.cancel": "Cancel",
+  "plan.confirm": "Confirm & Authorize"
 }

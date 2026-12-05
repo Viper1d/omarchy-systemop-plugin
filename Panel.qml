@@ -56,6 +56,12 @@ Panel {
 
   // Maintenance state
   property var tasks: Model.defaultTasks()
+  property var snapperConfigs: []
+  property var selectedSnapperConfigs: []
+  property bool confirmingSnapshots: false
+  property bool loadingSnapshotPlan: false
+  property var snapshotPlanEntries: []
+  property bool snapshotPlanSnapperMissing: false
   property int cursorIndex: -1
   property bool running: false
   property bool cancelled: false
@@ -117,6 +123,27 @@ Panel {
     statsProc.running = true
   }
 
+  function isSnapshotTaskEnabled() {
+    for (var i = 0; i < tasks.length; i++) {
+      if (tasks[i].id === "snapshots") return !!tasks[i].enabled
+    }
+    return false
+  }
+
+  function isSnapperConfigSelected(name) {
+    return selectedSnapperConfigs.indexOf(name) !== -1
+  }
+
+  function toggleSnapperConfig(name) {
+    if (running) return
+    var next = selectedSnapperConfigs.slice()
+    var idx = next.indexOf(name)
+    if (idx === -1) next.push(name)
+    else next.splice(idx, 1)
+    selectedSnapperConfigs = next
+    if (confirmingSnapshots) requestSnapshotPlan()
+  }
+
   function toggleTask(index) {
     if (running || index < 0 || index >= tasks.length) return
     var next = tasks.slice()
@@ -125,6 +152,7 @@ Panel {
     if (!item.enabled) {
       item.status = "idle"
       item.detail = ""
+      if (item.id === "snapshots") cancelSnapshotPlan()
     }
     next[index] = item
     tasks = next
@@ -132,6 +160,7 @@ Panel {
 
   function toggleAllTasks() {
     if (running) return
+    cancelSnapshotPlan()
     var allEnabled = true
     for (var i = 0; i < tasks.length; i++) {
       if (!tasks[i].enabled) {
@@ -202,8 +231,44 @@ Panel {
     appendLog(trimmed)
   }
 
+  function requestSnapshotPlan() {
+    confirmingSnapshots = true
+    snapshotPlanEntries = []
+    snapshotPlanSnapperMissing = false
+    if (snapshotPlanProc.running) snapshotPlanProc.running = false
+    if (selectedSnapperConfigs.length === 0) {
+      loadingSnapshotPlan = false
+      return
+    }
+    loadingSnapshotPlan = true
+    snapshotPlanProc.command = ["/bin/bash", "-c", Model.buildSnapshotPlanScript(selectedSnapperConfigs)]
+    snapshotPlanProc.running = true
+  }
+
+  function cancelSnapshotPlan() {
+    confirmingSnapshots = false
+    loadingSnapshotPlan = false
+    if (snapshotPlanProc.running) snapshotPlanProc.running = false
+  }
+
   function startMaintenance() {
     if (running || !hasSelectedTasks) return
+    if (isSnapshotTaskEnabled() && !confirmingSnapshots) {
+      requestSnapshotPlan()
+      return
+    }
+    executeMaintenance()
+  }
+
+  function confirmAndRunMaintenance() {
+    if (running || loadingSnapshotPlan || selectedSnapperConfigs.length === 0 || snapshotPlanSnapperMissing) return
+    confirmingSnapshots = false
+    executeMaintenance()
+  }
+
+  function executeMaintenance() {
+    if (running || !hasSelectedTasks) return
+    confirmingSnapshots = false
     running = true
     cancelled = false
     waitingForAuth = false
@@ -257,7 +322,9 @@ Panel {
     waitingForAuth = true
     activeTaskTitle = ""
     statusKey = "status.waitingAuth"
-    var rootScript = Model.buildRootScript(pendingRootIds)
+    var rootScript = Model.buildRootScript(pendingRootIds, {
+      snapshotConfigs: root.selectedSnapperConfigs
+    })
     var wrapper = Model.buildRootWrapperCommand(rootScript, strings.t("polkit.reason"))
     workerProc.command = ["/bin/bash", "-c", wrapper]
     workerProc.running = true
@@ -333,6 +400,18 @@ Panel {
         else if (kv.key === "ROOT_AVAIL") root.rootAvailBytes = parseFloat(kv.val) || 0
         else if (kv.key === "BOOT_TOTAL") root.bootTotalBytes = parseFloat(kv.val) || 0
         else if (kv.key === "BOOT_USED") root.bootUsedBytes = parseFloat(kv.val) || 0
+        else if (kv.key === "SNAPPER_CONFIGS") {
+          var parsedCfgs = Model.parseSnapperConfigs(kv.val)
+          root.snapperConfigs = parsedCfgs
+          var availableNames = {}
+          for (var c = 0; c < parsedCfgs.length; c++) availableNames[parsedCfgs[c].name] = true
+          var kept = []
+          for (var s = 0; s < root.selectedSnapperConfigs.length; s++) {
+            if (availableNames[root.selectedSnapperConfigs[s]]) kept.push(root.selectedSnapperConfigs[s])
+          }
+          if (kept.length === 0 && availableNames["root"]) kept.push("root")
+          root.selectedSnapperConfigs = kept
+        }
       }
     }
     onExited: {
@@ -342,6 +421,28 @@ Panel {
         root.beforeAvailBytes = -1
       }
       root.scanning = false
+    }
+  }
+
+  Process {
+    id: snapshotPlanProc
+    stdout: SplitParser {
+      onRead: function(line) {
+        var trimmed = String(line || "").trim()
+        if (trimmed === "PLAN_ERROR=snapper_missing") {
+          root.snapshotPlanSnapperMissing = true
+          return
+        }
+        var entry = Model.parseSnapshotPlanLine(trimmed)
+        if (entry) {
+          var next = root.snapshotPlanEntries.slice()
+          next.push(entry)
+          root.snapshotPlanEntries = next
+        }
+      }
+    }
+    onExited: {
+      root.loadingSnapshotPlan = false
     }
   }
 
@@ -389,21 +490,27 @@ Panel {
     PanelKeyCatcher {
       id: keyCatcher
       anchors.fill: parent
-      onCloseRequested: root.close()
+      onCloseRequested: {
+        if (root.confirmingSnapshots) root.cancelSnapshotPlan()
+        else root.close()
+      }
       onMoveRequested: function(dx, dy) {
         if (dy !== 0) root.moveCursor(dy)
       }
       onReturnRequested: {
-        if (root.cursorIndex >= 0) root.toggleTask(root.cursorIndex)
+        if (root.confirmingSnapshots) root.confirmAndRunMaintenance()
+        else if (root.cursorIndex >= 0) root.toggleTask(root.cursorIndex)
       }
       onActivateRequested: {
-        if (root.running) root.cancelMaintenance()
+        if (root.confirmingSnapshots) root.confirmAndRunMaintenance()
+        else if (root.running) root.cancelMaintenance()
         else root.startMaintenance()
       }
       onTextKey: function(t) {
         var k = String(t || "").toLowerCase()
         if (k === " ") {
-          if (root.running) root.cancelMaintenance()
+          if (root.confirmingSnapshots) root.confirmAndRunMaintenance()
+          else if (root.running) root.cancelMaintenance()
           else root.startMaintenance()
         } else if (k === "r") {
           root.refreshStats()
@@ -825,6 +932,74 @@ Panel {
                     font.family: Style.font.family
                     font.pixelSize: Style.font.caption
                   }
+
+                  // Explicit Snapper config scope selector when snapshots task is opted in
+                  Flow {
+                    visible: taskCard.modelData.id === "snapshots" && taskCard.modelData.enabled
+                    width: parent.width
+                    spacing: Style.space(5)
+                    topPadding: Style.space(4)
+
+                    PlainText {
+                      text: strings.t("snapshots.configsLabel")
+                      color: root.labelText
+                      font.family: Style.font.family
+                      font.pixelSize: Math.max(10, Style.font.caption - 1)
+                      height: Style.space(20)
+                      verticalAlignment: Text.AlignVCenter
+                    }
+
+                    Repeater {
+                      model: root.snapperConfigs
+
+                      Rectangle {
+                        id: cfgChip
+                        required property var modelData
+                        readonly property bool selected: root.isSnapperConfigSelected(modelData.name)
+                        height: Style.space(20)
+                        width: cfgChipText.implicitWidth + Style.space(12)
+                        radius: Style.space(4)
+                        color: selected
+                          ? Qt.alpha(Commons.Color.accent, 0.22)
+                          : Qt.alpha(Commons.Color.popups.text, 0.06)
+                        border.width: 1
+                        border.color: selected
+                          ? Commons.Color.accent
+                          : Qt.alpha(Commons.Color.popups.text, 0.16)
+
+                        PlainText {
+                          id: cfgChipText
+                          anchors.centerIn: parent
+                          text: (cfgChip.selected ? "✓ " : "") + cfgChip.modelData.name
+                            + (cfgChip.modelData.subvolume !== "" ? " (" + cfgChip.modelData.subvolume + ")" : "")
+                          color: cfgChip.selected ? Commons.Color.accent : root.subtleText
+                          font.family: Style.font.family
+                          font.pixelSize: Math.max(10, Style.font.caption - 1)
+                          font.bold: cfgChip.selected
+                        }
+
+                        MouseArea {
+                          anchors.fill: parent
+                          enabled: !root.running
+                          cursorShape: Qt.PointingHandCursor
+                          onClicked: function(mouse) {
+                            mouse.accepted = true
+                            root.toggleSnapperConfig(cfgChip.modelData.name)
+                          }
+                        }
+                      }
+                    }
+
+                    PlainText {
+                      visible: root.snapperConfigs.length === 0
+                      text: strings.t("snapshots.noConfigs")
+                      color: Commons.Color.warning
+                      font.family: Style.font.family
+                      font.pixelSize: Math.max(10, Style.font.caption - 1)
+                      height: Style.space(20)
+                      verticalAlignment: Text.AlignVCenter
+                    }
+                  }
                 }
 
                 PlainText {
@@ -850,6 +1025,116 @@ Panel {
                   font.pixelSize: Style.font.body
                   font.bold: true
                 }
+              }
+            }
+          }
+        }
+
+        // Pre-authorization snapshot cleanup plan review
+        Rectangle {
+          visible: root.confirmingSnapshots && !root.running
+          width: parent.width
+          height: planColumn.implicitHeight + Style.space(16)
+          radius: Style.cornerRadius
+          color: Qt.alpha(Commons.Color.warning, 0.08)
+          border.width: 1
+          border.color: Qt.alpha(Commons.Color.warning, 0.45)
+
+          Column {
+            id: planColumn
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.top: parent.top
+            anchors.margins: Style.space(8)
+            spacing: Style.space(6)
+
+            PlainText {
+              width: parent.width
+              text: strings.t("plan.title")
+              color: Commons.Color.warning
+              font.family: Style.font.family
+              font.pixelSize: Style.font.body
+              font.bold: true
+            }
+
+            PlainText {
+              width: parent.width
+              wrapMode: Text.WordWrap
+              text: strings.t("plan.policy")
+              color: root.subtleText
+              font.family: Style.font.family
+              font.pixelSize: Style.font.caption
+            }
+
+            PlainText {
+              visible: root.loadingSnapshotPlan
+              width: parent.width
+              text: strings.t("plan.loading")
+              color: root.labelText
+              font.family: Style.font.family
+              font.pixelSize: Style.font.caption
+            }
+
+            PlainText {
+              visible: !root.loadingSnapshotPlan && root.selectedSnapperConfigs.length === 0
+              width: parent.width
+              wrapMode: Text.WordWrap
+              text: strings.t("plan.noConfigs")
+              color: Commons.Color.urgent
+              font.family: Style.font.family
+              font.pixelSize: Style.font.caption
+            }
+
+            PlainText {
+              visible: !root.loadingSnapshotPlan && root.snapshotPlanSnapperMissing
+              width: parent.width
+              wrapMode: Text.WordWrap
+              text: strings.t("plan.snapperMissing")
+              color: Commons.Color.urgent
+              font.family: Style.font.family
+              font.pixelSize: Style.font.caption
+            }
+
+            Repeater {
+              model: root.snapshotPlanEntries
+
+              PlainText {
+                required property var modelData
+                width: planColumn.width
+                wrapMode: Text.WordWrap
+                text: {
+                  var label = modelData.config + (modelData.subvolume !== "" ? " (" + modelData.subvolume + ")" : "")
+                  if (modelData.mode === "readable") {
+                    if (modelData.deleteIds.length > 0) {
+                      var idList = modelData.deleteIds.map(function(id) { return "#" + id }).join(", ")
+                      return strings.t("plan.entryDelete").arg(label).arg(idList).arg(String(modelData.preserveCount))
+                    }
+                    return strings.t("plan.entryClean").arg(label).arg(String(modelData.preserveCount))
+                  }
+                  return strings.t("plan.entryNeedsAuth").arg(label)
+                }
+                color: Commons.Color.popups.text
+                font.family: Style.font.family
+                font.pixelSize: Style.font.caption
+              }
+            }
+
+            Row {
+              anchors.right: parent.right
+              spacing: Style.space(8)
+
+              Button {
+                text: strings.t("plan.cancel")
+                bordered: true
+                onClicked: root.cancelSnapshotPlan()
+              }
+
+              Button {
+                text: strings.t("plan.confirm")
+                bordered: true
+                selected: true
+                enabled: !root.loadingSnapshotPlan && root.selectedSnapperConfigs.length > 0 && !root.snapshotPlanSnapperMissing
+                onClicked: root.confirmAndRunMaintenance()
               }
             }
           }

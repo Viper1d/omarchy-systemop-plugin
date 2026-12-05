@@ -46,7 +46,7 @@
   "task.pkg_journal.title": "Rensa Pacman-cache och journal",
   "task.pkg_journal.desc": "Töm pacmans paketcache och komprimera systemd-journaler (7 dagar / 50 MB)",
   "task.snapshots.title": "Rensa Snapper-snapshots",
-  "task.snapshots.desc": "Ta bort alla Snapper-snapshots utom den senaste och synka Limine-startposter",
+  "task.snapshots.desc": "Rensa äldre automatiska snapshots i valda konfigurationer (behåller manuella, viktiga, startad & senaste)",
   "task.trim_health.title": "SSD TRIM och systemhälsa",
   "task.trim_health.desc": "Kör SSD TRIM och verifiera Btrfs-enhetsstatus, pacman-databas och systemd-tjänster",
   "status.ready": "Space kör · 1–6 växla · R uppdatera · L logg",
@@ -66,5 +66,17 @@
   "status.completedWarn": "Klar med varningar",
   "status.failed": "Misslyckades",
   "polkit.reason": "SystemOP behöver administratörsbehörighet för att köra systemunderhåll",
-  "log.empty": "Ingen utdata ännu."
+  "log.empty": "Ingen utdata ännu.",
+  "snapshots.configsLabel": "Konfigurationer:",
+  "snapshots.noConfigs": "Inga Snapper-konfigurationer hittades",
+  "plan.title": "Rensningsplan för snapshots — granska före godkännande",
+  "plan.policy": "Endast äldre automatiska (number/timeline) snapshots i valda konfigurationer tas bort. Manuella snapshots (utan cleanup-algoritm), important=yes, startad snapshot och senaste automatiska snapshot behålls alltid.",
+  "plan.loading": "Kontrollerar valda Snapper-konfigurationer...",
+  "plan.noConfigs": "Välj minst en Snapper-konfiguration ovan innan du fortsätter.",
+  "plan.snapperMissing": "Snapper är inte installerat på detta system.",
+  "plan.entryDelete": "%1: rensa %2 (behåller %3)",
+  "plan.entryClean": "%1: inget att rensa (%2 behålls)",
+  "plan.entryNeedsAuth": "%1: snapshot-listan kräver administratörsbehörighet — behållningsfiltret tillämpas efter godkännande",
+  "plan.cancel": "Avbryt",
+  "plan.confirm": "Bekräfta och godkänn"
 }

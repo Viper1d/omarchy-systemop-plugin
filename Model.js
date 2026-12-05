@@ -47,6 +47,73 @@ function parseStatsLine(line) {
   }
 }
 
+function sanitizeSnapperConfigs(configs) {
+  var out = []
+  var seen = {}
+  if (!configs || !configs.length) return out
+  for (var i = 0; i < configs.length; i++) {
+    var name = String(configs[i] || "").trim()
+    if (/^[A-Za-z0-9._-]+$/.test(name) && !seen[name]) {
+      seen[name] = true
+      out.push(name)
+    }
+  }
+  return out
+}
+
+function parseSnapperConfigs(raw) {
+  var out = []
+  var seen = {}
+  var text = String(raw || "").trim()
+  if (text === "") return out
+  var entries = text.split(";")
+  for (var i = 0; i < entries.length; i++) {
+    var entry = entries[i].trim()
+    if (entry === "") continue
+    var sep = entry.indexOf(":")
+    var name = (sep >= 0 ? entry.slice(0, sep) : entry).trim()
+    var subvol = sep >= 0 ? entry.slice(sep + 1).trim() : ""
+    if (/^[A-Za-z0-9._-]+$/.test(name) && !seen[name]) {
+      seen[name] = true
+      out.push({ name: name, subvolume: sanitizePlainText(subvol) })
+    }
+  }
+  return out
+}
+
+function parseSnapshotPlanLine(line) {
+  var raw = String(line || "").trim()
+  if (raw.indexOf("PLAN_CFG=") !== 0) return null
+  var parts = raw.slice("PLAN_CFG=".length).split("|")
+  if (parts.length < 2) return null
+  var cfg = parts[0].trim()
+  var mode = parts[1].trim()
+  if (!/^[A-Za-z0-9._-]+$/.test(cfg)) return null
+  if (mode === "readable") {
+    var delRaw = parts.length > 2 ? parts[2].trim() : ""
+    var delIds = delRaw !== "" ? delRaw.split(",").filter(function(x) { return /^[0-9]+$/.test(x) }) : []
+    return {
+      config: cfg,
+      mode: "readable",
+      deleteIds: delIds,
+      preserveCount: parseInt(parts[3] || "0", 10) || 0,
+      manualCount: parseInt(parts[4] || "0", 10) || 0,
+      latestAuto: parts[5] ? parts[5].trim() : "",
+      subvolume: parts[6] ? sanitizePlainText(parts[6].trim()) : ""
+    }
+  }
+  return {
+    config: cfg,
+    mode: mode,
+    deleteIds: [],
+    preserveCount: 0,
+    manualCount: 0,
+    latestAuto: "",
+    subvolume: parts[2] ? sanitizePlainText(parts[2].trim()) : "",
+    numberLimit: parts[3] ? sanitizePlainText(parts[3].trim()) : ""
+  }
+}
+
 function buildStatsScript() {
   return [
     'echo "OMARCHY_VERSION=$(omarchy-version 2>/dev/null || echo Omarchy)"',
@@ -85,7 +152,78 @@ function buildStatsScript() {
     '  read -r b_total b_used < <(df -B1 --output=size,used /boot 2>/dev/null | tail -n 1)',
     '  echo "BOOT_TOTAL=${b_total:-0}"',
     '  echo "BOOT_USED=${b_used:-0}"',
+    'fi',
+    'if command -v snapper >/dev/null 2>&1; then',
+    '  snap_cfgs="$(snapper --csvout list-configs 2>/dev/null | awk -F, \'NR>1 && $1 ~ /^[A-Za-z0-9._-]+$/ {print $1 ":" $2}\' | paste -sd \';\' -)"',
+    '  echo "SNAPPER_CONFIGS=${snap_cfgs}"',
+    'else',
+    '  echo "SNAPPER_CONFIGS="',
     'fi'
+  ].join("\n")
+}
+
+function buildSnapshotPlanScript(selectedConfigs) {
+  var safeConfigs = sanitizeSnapperConfigs(selectedConfigs)
+  var quoted = safeConfigs.map(function(c) { return "'" + c + "'" }).join(" ")
+  return [
+    'set -u',
+    'SELECTED_CONFIGS=(' + quoted + ')',
+    'if ! command -v snapper >/dev/null 2>&1; then',
+    '  echo "PLAN_ERROR=snapper_missing"',
+    '  exit 0',
+    'fi',
+    'booted_snap="$(sed -n \'s#.*rootflags=[^ ]*subvol=[^ ,]*/\\.snapshots/\\([0-9]*\\)/snapshot.*#\\1#p\' /proc/cmdline 2>/dev/null || true)"',
+    'for cfg in "${SELECTED_CONFIGS[@]}"; do',
+    '  subvol="$(snapper --csvout list-configs 2>/dev/null | awk -F, -v c="$cfg" \'NR>1 && $1==c {print $2; exit}\')"',
+    '  num_limit=""',
+    '  if [ -r "/etc/snapper/configs/$cfg" ]; then',
+    '    num_limit="$(awk -F= \'/^NUMBER_LIMIT=/{gsub(/"/, "", $2); print $2; exit}\' "/etc/snapper/configs/$cfg" 2>/dev/null || true)"',
+    '  fi',
+    '  if out="$(snapper --csvout -c "$cfg" list --columns number,cleanup,userdata 2>/dev/null)"; then',
+    '    auto_ids=()',
+    '    manual_count=0',
+    '    booted_preserved=0',
+    '    while IFS=, read -r raw_id raw_cleanup raw_userdata; do',
+    '      id="${raw_id//\\"/}"',
+    '      id="${id//[[:space:]]/}"',
+    '      [[ "$id" =~ ^[0-9]+$ ]] && [ "$id" -gt 0 ] || continue',
+    '      cleanup="${raw_cleanup//\\"/}"',
+    '      cleanup="${cleanup//[[:space:]]/}"',
+    '      userdata="${raw_userdata:-}"',
+    '      if [ "$subvol" = "/" ] && [ -n "$booted_snap" ] && [ "$id" = "$booted_snap" ]; then',
+    '        booted_preserved=$((booted_preserved + 1))',
+    '        continue',
+    '      fi',
+    '      if [ "$cleanup" != "number" ] && [ "$cleanup" != "timeline" ]; then',
+    '        manual_count=$((manual_count + 1))',
+    '        continue',
+    '      fi',
+    '      cleaned_ud="${userdata//\\"/}"',
+    '      if [[ ",${cleaned_ud}," =~ ,[[:space:]]*important=yes[[:space:]]*, ]]; then',
+    '        manual_count=$((manual_count + 1))',
+    '        continue',
+    '      fi',
+    '      auto_ids+=("$id")',
+    '    done < <(printf "%s\\n" "$out" | tail -n +2)',
+    '    if [ "${#auto_ids[@]}" -gt 0 ]; then',
+    '      mapfile -t auto_ids < <(printf "%s\\n" "${auto_ids[@]}" | sort -n)',
+    '    fi',
+    '    count=${#auto_ids[@]}',
+    '    latest_auto=""',
+    '    del_csv=""',
+    '    preserved=$((manual_count + booted_preserved))',
+    '    if [ "$count" -ge 1 ]; then',
+    '      latest_auto="${auto_ids[$((count-1))]}"',
+    '      preserved=$((preserved + 1))',
+    '    fi',
+    '    if [ "$count" -gt 1 ]; then',
+    '      del_csv="$(IFS=,; echo "${auto_ids[*]:0:$((count-1))}")"',
+    '    fi',
+    '    echo "PLAN_CFG=${cfg}|readable|${del_csv}|${preserved}|${manual_count}|${latest_auto}|${subvol}"',
+    '  else',
+    '    echo "PLAN_CFG=${cfg}|requires_root|${subvol}|${num_limit}"',
+    '  fi',
+    'done'
   ].join("\n")
 }
 
@@ -149,7 +287,8 @@ function buildUserScript(taskIds) {
   return parts.join("\n")
 }
 
-function buildRootScript(taskIds) {
+function buildRootScript(taskIds, options) {
+  var opts = options || {}
   var parts = ["set -u"]
   if (taskIds.indexOf("sys_update") !== -1) {
     parts.push([
@@ -204,43 +343,99 @@ function buildRootScript(taskIds) {
     ].join("\n"))
   }
   if (taskIds.indexOf("snapshots") !== -1) {
+    var safeConfigs = sanitizeSnapperConfigs(opts.snapshotConfigs)
+    var quotedConfigs = safeConfigs.map(function(c) { return "'" + c + "'" }).join(" ")
     parts.push([
       'echo "@@STEP:snapshots:START"',
       'if command -v snapper >/dev/null 2>&1; then',
-      '  deleted_total=0',
-      '  kept_label=""',
-      '  booted_snap="$(sed -n \'s#.*rootflags=[^ ]*subvol=[^ ,]*/\\.snapshots/\\([0-9]*\\)/snapshot.*#\\1#p\' /proc/cmdline 2>/dev/null || true)"',
-      '  mapfile -t CONFIGS < <(snapper --csvout list-configs 2>/dev/null | awk -F, \'NR>1 {print $1}\')',
-      '  for cfg in "${CONFIGS[@]}"; do',
-      '    mapfile -t IDS < <(snapper --csvout -c "$cfg" list --columns number 2>/dev/null | awk -F, \'NR>1 && $1 ~ /^[0-9]+$/ && ($1+0) > 0 {print $1}\' | sort -n)',
-      '    count=${#IDS[@]}',
-      '    if [ "$count" -gt 1 ]; then',
-      '      latest="${IDS[$((count-1))]}"',
-      '      to_delete=()',
-      '      for id in "${IDS[@]:0:$((count-1))}"; do',
-      '        if [ "$id" != "$latest" ] && [ "$id" != "$booted_snap" ] && [ "$id" != "0" ]; then',
-      '          to_delete+=("$id")',
-      '        fi',
-      '      done',
-      '      if [ "${#to_delete[@]}" -gt 0 ]; then',
-      '        echo "Config $cfg: keeping #$latest, deleting ${to_delete[*]}"',
-      '        snapper -c "$cfg" delete --sync "${to_delete[@]}" 2>&1 || true',
-      '        deleted_total=$((deleted_total + ${#to_delete[@]}))',
-      '      fi',
-      '      kept_label="#$latest"',
-      '    elif [ "$count" -eq 1 ]; then',
-      '      kept_label="#${IDS[0]}"',
-      '    fi',
-      '  done',
-      '  if command -v limine-snapper-sync >/dev/null 2>&1; then',
-      '    limine-snapper-sync 2>&1 || true',
-      '  fi',
-      '  if [ "$deleted_total" -gt 0 ]; then',
-      '    echo "@@STEP:snapshots:DONE:Deleted $deleted_total, kept $kept_label"',
-      '  elif [ -n "$kept_label" ]; then',
-      '    echo "@@STEP:snapshots:DONE:Already clean (kept $kept_label)"',
+      '  SELECTED_CONFIGS=(' + quotedConfigs + ')',
+      '  if [ "${#SELECTED_CONFIGS[@]}" -eq 0 ]; then',
+      '    echo "@@STEP:snapshots:WARN:No Snapper configs selected"',
       '  else',
-      '    echo "@@STEP:snapshots:DONE:No snapshots found"',
+      '    deleted_total=0',
+      '    failed_total=0',
+      '    preserved_total=0',
+      '    list_failed=0',
+      '    sync_failed=0',
+      '    booted_snap="$(sed -n \'s#.*rootflags=[^ ]*subvol=[^ ,]*/\\.snapshots/\\([0-9]*\\)/snapshot.*#\\1#p\' /proc/cmdline 2>/dev/null || true)"',
+      '    for cfg in "${SELECTED_CONFIGS[@]}"; do',
+      '      subvol="$(snapper --csvout list-configs 2>/dev/null | awk -F, -v c="$cfg" \'NR>1 && $1==c {print $2; exit}\')"',
+      '      if ! snap_out="$(snapper --csvout -c "$cfg" list --columns number,cleanup,userdata 2>&1)"; then',
+      '        echo "Config $cfg: failed to list snapshots: $snap_out"',
+      '        list_failed=$((list_failed + 1))',
+      '        continue',
+      '      fi',
+      '      auto_ids=()',
+      '      cfg_preserved=0',
+      '      while IFS=, read -r raw_id raw_cleanup raw_userdata; do',
+      '        id="${raw_id//\\"/}"',
+      '        id="${id//[[:space:]]/}"',
+      '        [[ "$id" =~ ^[0-9]+$ ]] && [ "$id" -gt 0 ] || continue',
+      '        cleanup="${raw_cleanup//\\"/}"',
+      '        cleanup="${cleanup//[[:space:]]/}"',
+      '        userdata="${raw_userdata:-}"',
+      '        if [ "$subvol" = "/" ] && [ -n "$booted_snap" ] && [ "$id" = "$booted_snap" ]; then',
+      '          cfg_preserved=$((cfg_preserved + 1))',
+      '          continue',
+      '        fi',
+      '        if [ "$cleanup" != "number" ] && [ "$cleanup" != "timeline" ]; then',
+      '          cfg_preserved=$((cfg_preserved + 1))',
+      '          continue',
+      '        fi',
+      '        cleaned_ud="${userdata//\\"/}"',
+      '        if [[ ",${cleaned_ud}," =~ ,[[:space:]]*important=yes[[:space:]]*, ]]; then',
+      '          cfg_preserved=$((cfg_preserved + 1))',
+      '          continue',
+      '        fi',
+      '        auto_ids+=("$id")',
+      '      done < <(printf "%s\\n" "$snap_out" | tail -n +2)',
+      '      if [ "${#auto_ids[@]}" -gt 0 ]; then',
+      '        mapfile -t auto_ids < <(printf "%s\\n" "${auto_ids[@]}" | sort -n)',
+      '      fi',
+      '      count=${#auto_ids[@]}',
+      '      if [ "$count" -ge 1 ]; then',
+      '        latest="${auto_ids[$((count-1))]}"',
+      '        cfg_preserved=$((cfg_preserved + 1))',
+      '        if [ "$count" -gt 1 ]; then',
+      '          to_delete=("${auto_ids[@]:0:$((count-1))}")',
+      '          echo "Config $cfg: keeping latest automatic #$latest (+$((cfg_preserved - 1)) manual/important/booted), pruning ${to_delete[*]}"',
+      '          for id in "${to_delete[@]}"; do',
+      '            if snapper -c "$cfg" delete --sync "$id" 2>&1; then',
+      '              deleted_total=$((deleted_total + 1))',
+      '            else',
+      '              failed_total=$((failed_total + 1))',
+      '              echo "Config $cfg: failed to delete #$id"',
+      '            fi',
+      '          done',
+      '        else',
+      '          echo "Config $cfg: nothing to prune (keeping #$latest and $((cfg_preserved - 1)) manual/important/booted)"',
+      '        fi',
+      '      else',
+      '        echo "Config $cfg: no automatic snapshots eligible for pruning ($cfg_preserved preserved)"',
+      '      fi',
+      '      preserved_total=$((preserved_total + cfg_preserved))',
+      '    done',
+      '    if [ "$deleted_total" -gt 0 ] && command -v limine-snapper-sync >/dev/null 2>&1; then',
+      '      if ! limine-snapper-sync 2>&1; then',
+      '        sync_failed=1',
+      '        echo "limine-snapper-sync failed"',
+      '      fi',
+      '    fi',
+      '    if [ "$list_failed" -gt 0 ] && [ "$deleted_total" -eq 0 ] && [ "$failed_total" -eq 0 ]; then',
+      '      echo "@@STEP:snapshots:ERROR:Failed to inspect $list_failed config(s)"',
+      '    elif [ "$failed_total" -gt 0 ] && [ "$deleted_total" -eq 0 ]; then',
+      '      echo "@@STEP:snapshots:ERROR:Failed to delete $failed_total snapshot(s)"',
+      '    elif [ "$failed_total" -gt 0 ]; then',
+      '      echo "@@STEP:snapshots:WARN:Deleted $deleted_total, failed $failed_total ($preserved_total preserved)"',
+      '    elif [ "$sync_failed" -ne 0 ]; then',
+      '      echo "@@STEP:snapshots:WARN:Deleted $deleted_total, Limine sync failed"',
+      '    elif [ "$deleted_total" -gt 0 ]; then',
+      '      echo "@@STEP:snapshots:DONE:Deleted $deleted_total, preserved $preserved_total"',
+      '    elif [ "$preserved_total" -gt 0 ]; then',
+      '      echo "@@STEP:snapshots:DONE:Nothing to prune ($preserved_total preserved)"',
+      '    else',
+      '      echo "@@STEP:snapshots:DONE:No snapshots found"',
+      '    fi',
       '  fi',
       'else',
       '  echo "@@STEP:snapshots:WARN:snapper not installed"',
