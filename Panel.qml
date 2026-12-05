@@ -20,6 +20,9 @@ Panel {
     directory: Qt.resolvedUrl("i18n")
   }
 
+  readonly property color subtleText: Qt.alpha(Commons.Color.popups.text, 0.68)
+  readonly property color labelText: Qt.alpha(Commons.Color.popups.text, 0.56)
+
   // Telemetry state
   property bool scanning: false
   property string omarchyVersion: "Omarchy"
@@ -380,8 +383,8 @@ Panel {
     open: root.opened
     yielding: root.waitingForAuth
     focusTarget: keyCatcher
-    contentWidth: Style.space(520)
-    contentHeight: contentColumn.implicitHeight
+    contentWidth: popup.fittedContentWidth(Style.space(560))
+    contentHeight: popup.fittedContentHeight(contentColumn.implicitHeight)
 
     PanelKeyCatcher {
       id: keyCatcher
@@ -452,7 +455,7 @@ Panel {
               text: root.kernelVersion !== ""
                 ? root.omarchyVersion + " · Kernel " + root.kernelVersion
                 : root.omarchyVersion
-              color: Commons.Color.muted
+              color: root.subtleText
               font.family: Style.font.family
               font.pixelSize: Style.font.caption
             }
@@ -489,7 +492,7 @@ Panel {
           // Disk card
           Rectangle {
             width: (parent.width - Style.space(8)) / 2
-            height: Style.space(62)
+            height: Style.space(58)
             radius: Style.cornerRadius
             color: Qt.alpha(Commons.Color.popups.text, 0.04)
             border.width: 1
@@ -505,7 +508,7 @@ Panel {
                 PlainText {
                   width: parent.width - pctText.implicitWidth
                   text: strings.t("card.disk")
-                  color: Commons.Color.muted
+                  color: root.labelText
                   font.family: Style.font.family
                   font.pixelSize: Style.font.caption
                   font.bold: true
@@ -556,7 +559,7 @@ Panel {
           // Updates card
           Rectangle {
             width: (parent.width - Style.space(8)) / 2
-            height: Style.space(62)
+            height: Style.space(58)
             radius: Style.cornerRadius
             color: Qt.alpha(Commons.Color.popups.text, 0.04)
             border.width: 1
@@ -569,7 +572,7 @@ Panel {
 
               PlainText {
                 text: strings.t("card.updates")
-                color: Commons.Color.muted
+                color: root.labelText
                 font.family: Style.font.family
                 font.pixelSize: Style.font.caption
                 font.bold: true
@@ -591,7 +594,7 @@ Panel {
                 width: parent.width
                 elide: Text.ElideRight
                 text: strings.t("card.updatesSub")
-                color: Commons.Color.muted
+                color: root.subtleText
                 font.family: Style.font.family
                 font.pixelSize: Style.font.caption
               }
@@ -601,7 +604,7 @@ Panel {
           // Caches card
           Rectangle {
             width: (parent.width - Style.space(8)) / 2
-            height: Style.space(62)
+            height: Style.space(58)
             radius: Style.cornerRadius
             color: Qt.alpha(Commons.Color.popups.text, 0.04)
             border.width: 1
@@ -614,7 +617,7 @@ Panel {
 
               PlainText {
                 text: strings.t("card.caches")
-                color: Commons.Color.muted
+                color: root.labelText
                 font.family: Style.font.family
                 font.pixelSize: Style.font.caption
                 font.bold: true
@@ -634,7 +637,7 @@ Panel {
                 width: parent.width
                 elide: Text.ElideRight
                 text: root.bootSummary !== "" ? strings.t("card.boot").arg(root.bootSummary) : ""
-                color: Commons.Color.muted
+                color: root.subtleText
                 font.family: Style.font.family
                 font.pixelSize: Style.font.caption
               }
@@ -644,7 +647,7 @@ Panel {
           // Health card
           Rectangle {
             width: (parent.width - Style.space(8)) / 2
-            height: Style.space(62)
+            height: Style.space(58)
             radius: Style.cornerRadius
             color: Qt.alpha(Commons.Color.popups.text, 0.04)
             border.width: 1
@@ -657,7 +660,7 @@ Panel {
 
               PlainText {
                 text: strings.t("card.health")
-                color: Commons.Color.muted
+                color: root.labelText
                 font.family: Style.font.family
                 font.pixelSize: Style.font.caption
                 font.bold: true
@@ -679,7 +682,7 @@ Panel {
                 width: parent.width
                 elide: Text.ElideRight
                 text: strings.tn("card.orphans", root.orphanCount).arg(Commons.I18n.formatNumber(root.orphanCount))
-                color: Commons.Color.muted
+                color: root.subtleText
                 font.family: Style.font.family
                 font.pixelSize: Style.font.caption
               }
@@ -695,7 +698,7 @@ Panel {
             width: parent.width - toggleAllBtn.implicitWidth
             anchors.verticalCenter: parent.verticalCenter
             text: strings.t("section.tasks")
-            color: Commons.Color.muted
+            color: root.labelText
             font.family: Style.font.family
             font.pixelSize: Style.font.caption
             font.bold: true
@@ -796,13 +799,13 @@ Panel {
                       height: adminLabel.implicitHeight + Style.space(2)
                       radius: Style.space(3)
                       anchors.verticalCenter: parent.verticalCenter
-                      color: Qt.alpha(Commons.Color.popups.text, 0.1)
+                      color: Qt.alpha(Commons.Color.popups.text, 0.14)
 
                       PlainText {
                         id: adminLabel
                         anchors.centerIn: parent
                         text: strings.t("badge.admin")
-                        color: Commons.Color.muted
+                        color: root.subtleText
                         font.family: Style.font.family
                         font.pixelSize: Math.max(9, Style.font.caption - 1)
                         font.bold: true
@@ -818,7 +821,7 @@ Panel {
                       : root.taskDescription(taskCard.modelData.id)
                     color: taskCard.modelData.status === "error"
                       ? Commons.Color.urgent
-                      : (taskCard.modelData.status === "warning" ? Commons.Color.warning : Commons.Color.muted)
+                      : (taskCard.modelData.status === "warning" ? Commons.Color.warning : root.subtleText)
                     font.family: Style.font.family
                     font.pixelSize: Style.font.caption
                   }
@@ -915,7 +918,7 @@ Panel {
             anchors.verticalCenter: parent.verticalCenter
             elide: Text.ElideRight
             text: root.scanning && !root.running ? strings.t("status.scanning") : root.statusDisplay
-            color: Commons.Color.muted
+            color: root.subtleText
             font.family: Style.font.family
             font.pixelSize: Style.font.caption
           }
