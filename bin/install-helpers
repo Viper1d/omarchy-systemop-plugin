@@ -1,0 +1,8 @@
+#!/bin/sh
+# Install SystemOP trusted root-owned privileged helpers to /usr/lib/systemop/.
+set -eu
+
+ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
+sudo install -Dm755 -o root -g root "$ROOT/helpers/systemop-snapshot-preview" /usr/lib/systemop/systemop-snapshot-preview
+sudo install -Dm755 -o root -g root "$ROOT/helpers/systemop-maintenance" /usr/lib/systemop/systemop-maintenance
+echo "Installed trusted helpers to /usr/lib/systemop/"

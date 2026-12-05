@@ -1,5 +1,28 @@
 .pragma library
 
+var SNAPSHOT_PREVIEW_HELPER = "/usr/lib/systemop/systemop-snapshot-preview"
+var MAINTENANCE_HELPER = "/usr/lib/systemop/systemop-maintenance"
+
+function trustedHelperCheckSnippet() {
+  return [
+    'is_trusted_helper() {',
+    '  local p="$1"',
+    '  local dir',
+    '  dir="$(dirname "$p")"',
+    '  [ -d "$dir" ] && [ ! -L "$dir" ] || return 1',
+    '  [ -f "$p" ] && [ ! -L "$p" ] && [ -x "$p" ] || return 1',
+    '  local d_uid f_uid d_perm f_perm',
+    '  d_uid="$(stat -c \'%u\' "$dir" 2>/dev/null || echo 1)"',
+    '  f_uid="$(stat -c \'%u\' "$p" 2>/dev/null || echo 1)"',
+    '  [ "$d_uid" = "0" ] && [ "$f_uid" = "0" ] || return 1',
+    '  d_perm=$((8#$(stat -c \'%a\' "$dir" 2>/dev/null || echo 777)))',
+    '  f_perm=$((8#$(stat -c \'%a\' "$p" 2>/dev/null || echo 777)))',
+    '  [ $((d_perm & 022)) -eq 0 ] && [ $((f_perm & 022)) -eq 0 ] || return 1',
+    '  return 0',
+    '}'
+  ].join("\n")
+}
+
 function sanitizePlainText(value) {
   return String(value === undefined || value === null ? "" : value)
     .replace(/[<>&]/g, function(ch) {
@@ -254,10 +277,81 @@ function buildSnapshotPlanScript(selectedConfigs) {
 }
 
 function buildPrivilegedSnapshotPlanCommand(selectedConfigs, reasonText) {
-  return buildRootWrapperCommand(
-    buildSnapshotPlanScript(selectedConfigs),
-    reasonText || "SystemOP needs read-only administrator access to preview Snapper snapshots"
-  )
+  var safeConfigs = sanitizeSnapperConfigs(selectedConfigs)
+  var quoted = safeConfigs.map(function(c) { return "'" + c + "'" }).join(" ")
+  var safeReason = sanitizePlainText(reasonText || "SystemOP needs read-only administrator access to preview Snapper snapshots")
+    .replace(/'/g, "")
+  return [
+    'set -u',
+    trustedHelperCheckSnippet(),
+    'SELECTED_CONFIGS=(' + quoted + ')',
+    'if [ "${#SELECTED_CONFIGS[@]}" -eq 0 ]; then exit 0; fi',
+    'if is_trusted_helper "' + SNAPSHOT_PREVIEW_HELPER + '"; then',
+    '  if command -v omarchy-shell >/dev/null 2>&1; then',
+    '    omarchy-shell -q omarchy.polkit expect "' + SNAPSHOT_PREVIEW_HELPER + ' ${SELECTED_CONFIGS[*]}" \'' + safeReason + '\' >/dev/null 2>&1 || true',
+    '  fi',
+    '  exec pkexec "' + SNAPSHOT_PREVIEW_HELPER + '" "${SELECTED_CONFIGS[@]}"',
+    'fi',
+    '# Standalone fallback: invoke trusted root-owned /usr/bin/snapper directly (strictly read-only)',
+    'if ! is_trusted_helper "/usr/bin/snapper"; then',
+    '  echo "PLAN_ERROR=snapper_missing"',
+    '  exit 0',
+    'fi',
+    'booted_snap="$(sed -n \'s#.*rootflags=[^ ]*subvol=[^ ,]*/\\.snapshots/\\([0-9]*\\)/snapshot.*#\\1#p\' /proc/cmdline 2>/dev/null || true)"',
+    'for cfg in "${SELECTED_CONFIGS[@]}"; do',
+    '  subvol="$(/usr/bin/snapper --csvout list-configs 2>/dev/null | awk -F, -v c="$cfg" \'NR>1 && $1==c {print $2; exit}\')"',
+    '  if command -v omarchy-shell >/dev/null 2>&1; then',
+    '    omarchy-shell -q omarchy.polkit expect "/usr/bin/snapper --csvout -c $cfg list --columns number,cleanup,userdata" \'' + safeReason + '\' >/dev/null 2>&1 || true',
+    '  fi',
+    '  out="$(pkexec /usr/bin/snapper --csvout -c "$cfg" list --columns number,cleanup,userdata)"',
+    '  rc=$?',
+    '  if [ "$rc" -eq 126 ] || [ "$rc" -eq 127 ]; then exit "$rc"; fi',
+    '  if [ "$rc" -ne 0 ]; then',
+    '    echo "PLAN_CFG=${cfg}|requires_root|${subvol}"',
+    '    continue',
+    '  fi',
+    '  auto_ids=()',
+    '  manual_count=0',
+    '  booted_preserved=0',
+    '  while IFS=, read -r raw_id raw_cleanup raw_userdata; do',
+    '    id="${raw_id//\\"/}"',
+    '    id="${id//[[:space:]]/}"',
+    '    [[ "$id" =~ ^[0-9]+$ ]] && [ "$id" -gt 0 ] || continue',
+    '    cleanup="${raw_cleanup//\\"/}"',
+    '    cleanup="${cleanup//[[:space:]]/}"',
+    '    userdata="${raw_userdata:-}"',
+    '    if [ "$subvol" = "/" ] && [ -n "$booted_snap" ] && [ "$id" = "$booted_snap" ]; then',
+    '      booted_preserved=$((booted_preserved + 1))',
+    '      continue',
+    '    fi',
+    '    if [ "$cleanup" != "number" ] && [ "$cleanup" != "timeline" ]; then',
+    '      manual_count=$((manual_count + 1))',
+    '      continue',
+    '    fi',
+    '    cleaned_ud="${userdata//\\"/}"',
+    '    if [[ ",${cleaned_ud}," =~ ,[[:space:]]*important=yes[[:space:]]*, ]]; then',
+    '      manual_count=$((manual_count + 1))',
+    '      continue',
+    '    fi',
+    '    auto_ids+=("$id")',
+    '  done < <(printf "%s\\n" "$out" | tail -n +2)',
+    '  if [ "${#auto_ids[@]}" -gt 0 ]; then',
+    '    mapfile -t auto_ids < <(printf "%s\\n" "${auto_ids[@]}" | sort -n)',
+    '  fi',
+    '  count=${#auto_ids[@]}',
+    '  latest_auto=""',
+    '  del_csv=""',
+    '  preserved=$((manual_count + booted_preserved))',
+    '  if [ "$count" -ge 1 ]; then',
+    '    latest_auto="${auto_ids[$((count-1))]}"',
+    '    preserved=$((preserved + 1))',
+    '  fi',
+    '  if [ "$count" -gt 1 ]; then',
+    '    del_csv="$(IFS=,; echo "${auto_ids[*]:0:$((count-1))}")"',
+    '  fi',
+    '  echo "PLAN_CFG=${cfg}|readable|${del_csv}|${preserved}|${manual_count}|${latest_auto}|${subvol}"',
+    'done'
+  ].join("\n")
 }
 
 function buildUserScript(taskIds) {
@@ -320,226 +414,48 @@ function buildUserScript(taskIds) {
   return parts.join("\n")
 }
 
-function buildRootScript(taskIds, options) {
-  var opts = options || {}
-  var parts = ["set -u"]
-  if (taskIds.indexOf("sys_update") !== -1) {
-    parts.push([
-      'echo "@@STEP:sys_update:START"',
-      'if command -v snapper >/dev/null 2>&1; then',
-      '  if snapper --csvout list-configs 2>/dev/null | awk -F, \'NR>1 {print $1}\' | grep -qx \'root\'; then',
-      '    desc="$(/usr/share/omarchy/bin/omarchy-version 2>/dev/null || echo systemop)"',
-      '    new_snap="$(snapper -c root create -c number -d "$desc" -p 2>&1 || true)"',
-      '    [ -n "$new_snap" ] && echo "Created pre-update snapshot #$new_snap ($desc)"',
-      '  fi',
-      'fi',
-      'keyrings=(archlinux-keyring)',
-      'if pacman -Qq omarchy-keyring >/dev/null 2>&1; then',
-      '  keyrings=(omarchy-keyring archlinux-keyring)',
-      'fi',
-      'pacman -Sy --needed --noconfirm "${keyrings[@]}" 2>&1 || true',
-      'scope=()',
-      'if [ -d /run/systemd/system ] && [ ! -L /run/systemd/system ] && command -v systemd-run >/dev/null 2>&1; then',
-      '  scope=(systemd-run --scope --quiet --collect)',
-      'fi',
-      'if env OMARCHY_UPDATE_PACMAN=1 "${scope[@]}" pacman -Syu --noconfirm --overwrite \'/usr/share/omarchy/*\' 2>&1; then',
-      '  mapfile -t orphans < <(pacman -Qdtq 2>/dev/null || true)',
-      '  orphan_note=""',
-      '  if [ "${#orphans[@]}" -gt 0 ]; then',
-      '    echo "Removing orphan packages: ${orphans[*]}"',
-      '    if pacman -Rns --noconfirm "${orphans[@]}" 2>&1; then',
-      '      orphan_note=" · ${#orphans[@]} orphan(s) removed"',
-      '    fi',
-      '  fi',
-      '  if command -v fwupdmgr >/dev/null 2>&1; then',
-      '    fwupdmgr refresh --force 2>&1 || true',
-      '    fwupdmgr get-updates --no-unreported-check 2>&1 || true',
-      '  fi',
-      '  echo "@@STEP:sys_update:DONE:System up to date${orphan_note}"',
-      'else',
-      '  echo "@@STEP:sys_update:ERROR:pacman upgrade failed"',
-      'fi'
-    ].join("\n"))
-  }
-  if (taskIds.indexOf("pkg_journal") !== -1) {
-    parts.push([
-      'echo "@@STEP:pkg_journal:START"',
-      'if command -v paccache >/dev/null 2>&1; then',
-      '  paccache -rk0 2>&1 || true',
-      '  paccache -ruk0 2>&1 || true',
-      'fi',
-      'if [ -d /var/cache/pacman/pkg ]; then',
-      '  find /var/cache/pacman/pkg -maxdepth 1 -type d -name \'download-*\' -exec rm -rf {} + 2>/dev/null || true',
-      'fi',
-      'journalctl --vacuum-time=7d --vacuum-size=50M 2>&1 || true',
-      'echo "@@STEP:pkg_journal:DONE:Cache & journal cleared"'
-    ].join("\n"))
-  }
+function buildRootMaintenanceArgs(taskIds, approvedSnapshotPlan) {
+  var args = []
+  if (taskIds.indexOf("sys_update") !== -1) args.push("--sys-update")
+  if (taskIds.indexOf("pkg_journal") !== -1) args.push("--pkg-journal")
   if (taskIds.indexOf("snapshots") !== -1) {
-    var approvedPlan = sanitizeApprovedSnapshotPlan(opts.approvedSnapshotPlan)
-    var approvedSpecs = approvedPlan.map(function(entry) {
-      return "'" + entry.config + ":" + entry.deleteIds.join(",") + "'"
-    }).join(" ")
-    parts.push([
-      'echo "@@STEP:snapshots:START"',
-      'if command -v snapper >/dev/null 2>&1; then',
-      '  APPROVED_ENTRIES=(' + approvedSpecs + ')',
-      '  if [ "${#APPROVED_ENTRIES[@]}" -eq 0 ]; then',
-      '    echo "@@SNAPSHOT_PLAN_CHANGED"',
-      '    echo "@@STEP:snapshots:WARN:No approved snapshot plan — review required"',
-      '  else',
-      '    deleted_total=0',
-      '    failed_total=0',
-      '    preserved_total=0',
-      '    list_failed=0',
-      '    plan_changed=0',
-      '    sync_failed=0',
-      '    booted_snap="$(sed -n \'s#.*rootflags=[^ ]*subvol=[^ ,]*/\\.snapshots/\\([0-9]*\\)/snapshot.*#\\1#p\' /proc/cmdline 2>/dev/null || true)"',
-      '    # Pass 1: recheck every approved config for eligibility and plan drift before deleting anything',
-      '    for spec in "${APPROVED_ENTRIES[@]}"; do',
-      '      cfg="${spec%%:*}"',
-      '      approved_csv="${spec#*:}"',
-      '      subvol="$(snapper --csvout list-configs 2>/dev/null | awk -F, -v c="$cfg" \'NR>1 && $1==c {print $2; exit}\')"',
-      '      if ! snap_out="$(snapper --csvout -c "$cfg" list --columns number,cleanup,userdata 2>&1)"; then',
-      '        echo "Config $cfg: failed to list snapshots: $snap_out"',
-      '        list_failed=$((list_failed + 1))',
-      '        continue',
-      '      fi',
-      '      auto_ids=()',
-      '      cfg_preserved=0',
-      '      while IFS=, read -r raw_id raw_cleanup raw_userdata; do',
-      '        id="${raw_id//\\"/}"',
-      '        id="${id//[[:space:]]/}"',
-      '        [[ "$id" =~ ^[0-9]+$ ]] && [ "$id" -gt 0 ] || continue',
-      '        cleanup="${raw_cleanup//\\"/}"',
-      '        cleanup="${cleanup//[[:space:]]/}"',
-      '        userdata="${raw_userdata:-}"',
-      '        if [ "$subvol" = "/" ] && [ -n "$booted_snap" ] && [ "$id" = "$booted_snap" ]; then',
-      '          cfg_preserved=$((cfg_preserved + 1))',
-      '          continue',
-      '        fi',
-      '        if [ "$cleanup" != "number" ] && [ "$cleanup" != "timeline" ]; then',
-      '          cfg_preserved=$((cfg_preserved + 1))',
-      '          continue',
-      '        fi',
-      '        cleaned_ud="${userdata//\\"/}"',
-      '        if [[ ",${cleaned_ud}," =~ ,[[:space:]]*important=yes[[:space:]]*, ]]; then',
-      '          cfg_preserved=$((cfg_preserved + 1))',
-      '          continue',
-      '        fi',
-      '        auto_ids+=("$id")',
-      '      done < <(printf "%s\\n" "$snap_out" | tail -n +2)',
-      '      if [ "${#auto_ids[@]}" -gt 0 ]; then',
-      '        mapfile -t auto_ids < <(printf "%s\\n" "${auto_ids[@]}" | sort -n)',
-      '      fi',
-      '      count=${#auto_ids[@]}',
-      '      current_csv=""',
-      '      if [ "$count" -ge 1 ]; then',
-      '        cfg_preserved=$((cfg_preserved + 1))',
-      '      fi',
-      '      if [ "$count" -gt 1 ]; then',
-      '        current_csv="$(IFS=,; echo "${auto_ids[*]:0:$((count-1))}")"',
-      '      fi',
-      '      preserved_total=$((preserved_total + cfg_preserved))',
-      '      if [ "$current_csv" != "$approved_csv" ]; then',
-      '        echo "Config $cfg: snapshot plan changed before deletion (approved: ${approved_csv:-none}, current: ${current_csv:-none})"',
-      '        plan_changed=1',
-      '      fi',
-      '    done',
-      '    if [ "$list_failed" -gt 0 ]; then',
-      '      echo "@@STEP:snapshots:ERROR:Failed to inspect $list_failed config(s)"',
-      '    elif [ "$plan_changed" -ne 0 ]; then',
-      '      echo "@@SNAPSHOT_PLAN_CHANGED"',
-      '      echo "@@STEP:snapshots:WARN:Snapshot plan changed — confirm updated plan"',
-      '    else',
-      '      # Pass 2: delete only the verified, user-approved snapshot IDs',
-      '      for spec in "${APPROVED_ENTRIES[@]}"; do',
-      '        cfg="${spec%%:*}"',
-      '        approved_csv="${spec#*:}"',
-      '        [ -z "$approved_csv" ] && continue',
-      '        IFS=, read -r -a to_delete <<< "$approved_csv"',
-      '        echo "Config $cfg: deleting approved snapshots ${to_delete[*]}"',
-      '        for id in "${to_delete[@]}"; do',
-      '          if snapper -c "$cfg" delete --sync "$id" 2>&1; then',
-      '            deleted_total=$((deleted_total + 1))',
-      '          else',
-      '            failed_total=$((failed_total + 1))',
-      '            echo "Config $cfg: failed to delete #$id"',
-      '          fi',
-      '        done',
-      '      done',
-      '      if [ "$deleted_total" -gt 0 ] && command -v limine-snapper-sync >/dev/null 2>&1; then',
-      '        if ! limine-snapper-sync 2>&1; then',
-      '          sync_failed=1',
-      '          echo "limine-snapper-sync failed"',
-      '        fi',
-      '      fi',
-      '      if [ "$failed_total" -gt 0 ] && [ "$deleted_total" -eq 0 ]; then',
-      '        echo "@@STEP:snapshots:ERROR:Failed to delete $failed_total snapshot(s)"',
-      '      elif [ "$failed_total" -gt 0 ]; then',
-      '        echo "@@STEP:snapshots:WARN:Deleted $deleted_total, failed $failed_total ($preserved_total preserved)"',
-      '      elif [ "$sync_failed" -ne 0 ]; then',
-      '        echo "@@STEP:snapshots:WARN:Deleted $deleted_total, Limine sync failed"',
-      '      elif [ "$deleted_total" -gt 0 ]; then',
-      '        echo "@@STEP:snapshots:DONE:Deleted $deleted_total, preserved $preserved_total"',
-      '      elif [ "$preserved_total" -gt 0 ]; then',
-      '        echo "@@STEP:snapshots:DONE:Nothing to prune ($preserved_total preserved)"',
-      '      else',
-      '        echo "@@STEP:snapshots:DONE:No snapshots found"',
-      '      fi',
-      '    fi',
-      '  fi',
-      'else',
-      '  echo "@@STEP:snapshots:WARN:snapper not installed"',
-      'fi'
-    ].join("\n"))
+    var approved = sanitizeApprovedSnapshotPlan(approvedSnapshotPlan)
+    for (var i = 0; i < approved.length; i++) {
+      args.push("--snapshots-plan")
+      args.push(approved[i].config + ":" + approved[i].deleteIds.join(","))
+    }
   }
-  if (taskIds.indexOf("trim_health") !== -1) {
-    parts.push([
-      'echo "@@STEP:trim_health:START"',
-      'if command -v fstrim >/dev/null 2>&1; then',
-      '  fstrim -av 2>&1 || true',
-      'fi',
-      'warnings=()',
-      'if command -v btrfs >/dev/null 2>&1 && findmnt -n -o FSTYPE / 2>/dev/null | grep -qx \'btrfs\'; then',
-      '  btrfs_out="$(btrfs device stats / 2>&1 || true)"',
-      '  echo "$btrfs_out"',
-      '  if echo "$btrfs_out" | awk \'{if ($NF+0 > 0) bad=1} END {exit !bad}\'; then',
-      '    warnings+=("Btrfs I/O errors")',
-      '  fi',
-      'fi',
-      'if ! pacman -Dk 2>&1; then',
-      '  warnings+=("pacman DB errors")',
-      'fi',
-      'failed=$(systemctl --failed --no-legend --no-pager 2>/dev/null | wc -l || echo 0)',
-      'if [ "$failed" -gt 0 ]; then',
-      '  warnings+=("$failed failed unit(s)")',
-      'fi',
-      'if [ "${#warnings[@]}" -eq 0 ]; then',
-      '  echo "@@STEP:trim_health:DONE:TRIM, Btrfs, DB & services OK"',
-      'else',
-      '  IFS=\', \'; echo "@@STEP:trim_health:WARN:${warnings[*]}"',
-      'fi'
-    ].join("\n"))
-  }
-  return parts.join("\n")
+  if (taskIds.indexOf("trim_health") !== -1) args.push("--trim-health")
+  return args
 }
 
-function buildRootWrapperCommand(rootScript, reasonText) {
+function buildRootMaintenanceCommand(taskIds, options, reasonText) {
+  var opts = options || {}
+  var args = buildRootMaintenanceArgs(taskIds, opts.approvedSnapshotPlan)
+  var quotedArgs = args.map(function(a) { return "'" + String(a).replace(/'/g, "") + "'" }).join(" ")
   var safeReason = sanitizePlainText(reasonText || "SystemOP needs administrator access to run system maintenance")
     .replace(/'/g, "")
+  var missingLines = []
+  for (var i = 0; i < taskIds.length; i++) {
+    var tid = String(taskIds[i] || "")
+    if (/^[a-z_]+$/.test(tid)) {
+      missingLines.push('  echo "@@STEP:' + tid + ':ERROR:Trusted root helper not installed (run bin/install-helpers or install systemop)"')
+    }
+  }
   return [
     'set -u',
-    'tmp=$(mktemp /tmp/systemop-plugin-XXXXXX.sh)',
-    'cleanup() { rm -f "$tmp"; }',
-    'trap cleanup EXIT',
-    "cat > \"$tmp\" <<'SYSTEMOP_ROOT_EOF'",
-    rootScript,
-    'SYSTEMOP_ROOT_EOF',
-    'if command -v omarchy-shell >/dev/null 2>&1; then',
-    '  omarchy-shell -q omarchy.polkit expect "/bin/bash $tmp" \'' + safeReason + '\' >/dev/null 2>&1 || true',
+    trustedHelperCheckSnippet(),
+    'if ! is_trusted_helper "' + MAINTENANCE_HELPER + '"; then',
+    '  echo "Trusted root-owned helper missing or untrusted: ' + MAINTENANCE_HELPER + '"',
+    missingLines.join("\n"),
+    '  exit 1',
     'fi',
-    'pkexec /bin/bash "$tmp"'
+    'ARGS=(' + quotedArgs + ')',
+    'if [ "${#ARGS[@]}" -eq 0 ]; then exit 0; fi',
+    'if command -v omarchy-shell >/dev/null 2>&1; then',
+    '  omarchy-shell -q omarchy.polkit expect "' + MAINTENANCE_HELPER + ' ${ARGS[*]}" \'' + safeReason + '\' >/dev/null 2>&1 || true',
+    'fi',
+    'exec pkexec "' + MAINTENANCE_HELPER + '" "${ARGS[@]}"'
   ].join("\n")
 }
 

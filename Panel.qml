@@ -368,11 +368,10 @@ Panel {
     waitingForAuth = true
     activeTaskTitle = ""
     statusKey = "status.waitingAuth"
-    var rootScript = Model.buildRootScript(pendingRootIds, {
+    var cmd = Model.buildRootMaintenanceCommand(pendingRootIds, {
       approvedSnapshotPlan: root.approvedSnapshotPlan
-    })
-    var wrapper = Model.buildRootWrapperCommand(rootScript, strings.t("polkit.reason"))
-    workerProc.command = ["/bin/bash", "-c", wrapper]
+    }, strings.t("polkit.reason"))
+    workerProc.command = ["/bin/bash", "-c", cmd]
     workerProc.running = true
   }
 

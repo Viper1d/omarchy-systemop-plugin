@@ -1,0 +1,69 @@
+#!/bin/bash
+# SystemOP trusted read-only Snapper preview helper.
+# Must be installed root-owned (0755) at /usr/lib/systemop/systemop-snapshot-preview.
+# Performs ONLY read-only Snapper inspection; never modifies or deletes snapshots.
+set -euo pipefail
+
+if ! command -v snapper >/dev/null 2>&1; then
+  echo "PLAN_ERROR=snapper_missing"
+  exit 0
+fi
+
+if [ "$#" -eq 0 ]; then
+  exit 0
+fi
+
+booted_snap="$(sed -n 's#.*rootflags=[^ ]*subvol=[^ ,]*/\.snapshots/\([0-9]*\)/snapshot.*#\1#p' /proc/cmdline 2>/dev/null || true)"
+
+for cfg in "$@"; do
+  if [[ ! "$cfg" =~ ^[A-Za-z0-9._-]+$ ]]; then
+    echo "Invalid Snapper config name: $cfg" >&2
+    exit 2
+  fi
+  subvol="$(snapper --csvout list-configs 2>/dev/null | awk -F, -v c="$cfg" 'NR>1 && $1==c {print $2; exit}')"
+  if out="$(snapper --csvout -c "$cfg" list --columns number,cleanup,userdata 2>/dev/null)"; then
+    auto_ids=()
+    manual_count=0
+    booted_preserved=0
+    while IFS=, read -r raw_id raw_cleanup raw_userdata; do
+      id="${raw_id//\"/}"
+      id="${id//[[:space:]]/}"
+      [[ "$id" =~ ^[0-9]+$ ]] && [ "$id" -gt 0 ] || continue
+      cleanup="${raw_cleanup//\"/}"
+      cleanup="${cleanup//[[:space:]]/}"
+      userdata="${raw_userdata:-}"
+      if [ "$subvol" = "/" ] && [ -n "$booted_snap" ] && [ "$id" = "$booted_snap" ]; then
+        booted_preserved=$((booted_preserved + 1))
+        continue
+      fi
+      if [ "$cleanup" != "number" ] && [ "$cleanup" != "timeline" ]; then
+        manual_count=$((manual_count + 1))
+        continue
+      fi
+      cleaned_ud="${userdata//\"/}"
+      if [[ ",${cleaned_ud}," =~ ,[[:space:]]*important=yes[[:space:]]*, ]]; then
+        manual_count=$((manual_count + 1))
+        continue
+      fi
+      auto_ids+=("$id")
+    done < <(printf "%s\n" "$out" | tail -n +2)
+
+    if [ "${#auto_ids[@]}" -gt 0 ]; then
+      mapfile -t auto_ids < <(printf "%s\n" "${auto_ids[@]}" | sort -n)
+    fi
+    count=${#auto_ids[@]}
+    latest_auto=""
+    del_csv=""
+    preserved=$((manual_count + booted_preserved))
+    if [ "$count" -ge 1 ]; then
+      latest_auto="${auto_ids[$((count-1))]}"
+      preserved=$((preserved + 1))
+    fi
+    if [ "$count" -gt 1 ]; then
+      del_csv="$(IFS=,; echo "${auto_ids[*]:0:$((count-1))}")"
+    fi
+    echo "PLAN_CFG=${cfg}|readable|${del_csv}|${preserved}|${manual_count}|${latest_auto}|${subvol}"
+  else
+    echo "PLAN_CFG=${cfg}|requires_root|${subvol}"
+  fi
+done
