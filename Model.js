@@ -61,6 +61,32 @@ function sanitizeSnapperConfigs(configs) {
   return out
 }
 
+function sanitizeApprovedSnapshotPlan(entries) {
+  var out = []
+  var seenCfg = {}
+  if (!entries || !entries.length) return out
+  for (var i = 0; i < entries.length; i++) {
+    var e = entries[i]
+    if (!e || e.mode !== "readable") continue
+    var cfg = String(e.config || "").trim()
+    if (!/^[A-Za-z0-9._-]+$/.test(cfg) || seenCfg[cfg]) continue
+    seenCfg[cfg] = true
+    var idList = []
+    var seenId = {}
+    var rawIds = e.deleteIds || []
+    for (var j = 0; j < rawIds.length; j++) {
+      var idStr = String(rawIds[j] || "").trim()
+      if (/^[0-9]+$/.test(idStr) && parseInt(idStr, 10) > 0 && !seenId[idStr]) {
+        seenId[idStr] = true
+        idList.push(idStr)
+      }
+    }
+    idList.sort(function(a, b) { return parseInt(a, 10) - parseInt(b, 10) })
+    out.push({ config: cfg, deleteIds: idList })
+  }
+  return out
+}
+
 function parseSnapperConfigs(raw) {
   var out = []
   var seen = {}
@@ -227,6 +253,13 @@ function buildSnapshotPlanScript(selectedConfigs) {
   ].join("\n")
 }
 
+function buildPrivilegedSnapshotPlanCommand(selectedConfigs, reasonText) {
+  return buildRootWrapperCommand(
+    buildSnapshotPlanScript(selectedConfigs),
+    reasonText || "SystemOP needs read-only administrator access to preview Snapper snapshots"
+  )
+}
+
 function buildUserScript(taskIds) {
   var parts = ["set -u"]
   if (taskIds.indexOf("user_cache") !== -1) {
@@ -343,22 +376,29 @@ function buildRootScript(taskIds, options) {
     ].join("\n"))
   }
   if (taskIds.indexOf("snapshots") !== -1) {
-    var safeConfigs = sanitizeSnapperConfigs(opts.snapshotConfigs)
-    var quotedConfigs = safeConfigs.map(function(c) { return "'" + c + "'" }).join(" ")
+    var approvedPlan = sanitizeApprovedSnapshotPlan(opts.approvedSnapshotPlan)
+    var approvedSpecs = approvedPlan.map(function(entry) {
+      return "'" + entry.config + ":" + entry.deleteIds.join(",") + "'"
+    }).join(" ")
     parts.push([
       'echo "@@STEP:snapshots:START"',
       'if command -v snapper >/dev/null 2>&1; then',
-      '  SELECTED_CONFIGS=(' + quotedConfigs + ')',
-      '  if [ "${#SELECTED_CONFIGS[@]}" -eq 0 ]; then',
-      '    echo "@@STEP:snapshots:WARN:No Snapper configs selected"',
+      '  APPROVED_ENTRIES=(' + approvedSpecs + ')',
+      '  if [ "${#APPROVED_ENTRIES[@]}" -eq 0 ]; then',
+      '    echo "@@SNAPSHOT_PLAN_CHANGED"',
+      '    echo "@@STEP:snapshots:WARN:No approved snapshot plan — review required"',
       '  else',
       '    deleted_total=0',
       '    failed_total=0',
       '    preserved_total=0',
       '    list_failed=0',
+      '    plan_changed=0',
       '    sync_failed=0',
       '    booted_snap="$(sed -n \'s#.*rootflags=[^ ]*subvol=[^ ,]*/\\.snapshots/\\([0-9]*\\)/snapshot.*#\\1#p\' /proc/cmdline 2>/dev/null || true)"',
-      '    for cfg in "${SELECTED_CONFIGS[@]}"; do',
+      '    # Pass 1: recheck every approved config for eligibility and plan drift before deleting anything',
+      '    for spec in "${APPROVED_ENTRIES[@]}"; do',
+      '      cfg="${spec%%:*}"',
+      '      approved_csv="${spec#*:}"',
       '      subvol="$(snapper --csvout list-configs 2>/dev/null | awk -F, -v c="$cfg" \'NR>1 && $1==c {print $2; exit}\')"',
       '      if ! snap_out="$(snapper --csvout -c "$cfg" list --columns number,cleanup,userdata 2>&1)"; then',
       '        echo "Config $cfg: failed to list snapshots: $snap_out"',
@@ -393,48 +433,60 @@ function buildRootScript(taskIds, options) {
       '        mapfile -t auto_ids < <(printf "%s\\n" "${auto_ids[@]}" | sort -n)',
       '      fi',
       '      count=${#auto_ids[@]}',
+      '      current_csv=""',
       '      if [ "$count" -ge 1 ]; then',
-      '        latest="${auto_ids[$((count-1))]}"',
       '        cfg_preserved=$((cfg_preserved + 1))',
-      '        if [ "$count" -gt 1 ]; then',
-      '          to_delete=("${auto_ids[@]:0:$((count-1))}")',
-      '          echo "Config $cfg: keeping latest automatic #$latest (+$((cfg_preserved - 1)) manual/important/booted), pruning ${to_delete[*]}"',
-      '          for id in "${to_delete[@]}"; do',
-      '            if snapper -c "$cfg" delete --sync "$id" 2>&1; then',
-      '              deleted_total=$((deleted_total + 1))',
-      '            else',
-      '              failed_total=$((failed_total + 1))',
-      '              echo "Config $cfg: failed to delete #$id"',
-      '            fi',
-      '          done',
-      '        else',
-      '          echo "Config $cfg: nothing to prune (keeping #$latest and $((cfg_preserved - 1)) manual/important/booted)"',
-      '        fi',
-      '      else',
-      '        echo "Config $cfg: no automatic snapshots eligible for pruning ($cfg_preserved preserved)"',
+      '      fi',
+      '      if [ "$count" -gt 1 ]; then',
+      '        current_csv="$(IFS=,; echo "${auto_ids[*]:0:$((count-1))}")"',
       '      fi',
       '      preserved_total=$((preserved_total + cfg_preserved))',
-      '    done',
-      '    if [ "$deleted_total" -gt 0 ] && command -v limine-snapper-sync >/dev/null 2>&1; then',
-      '      if ! limine-snapper-sync 2>&1; then',
-      '        sync_failed=1',
-      '        echo "limine-snapper-sync failed"',
+      '      if [ "$current_csv" != "$approved_csv" ]; then',
+      '        echo "Config $cfg: snapshot plan changed before deletion (approved: ${approved_csv:-none}, current: ${current_csv:-none})"',
+      '        plan_changed=1',
       '      fi',
-      '    fi',
-      '    if [ "$list_failed" -gt 0 ] && [ "$deleted_total" -eq 0 ] && [ "$failed_total" -eq 0 ]; then',
+      '    done',
+      '    if [ "$list_failed" -gt 0 ]; then',
       '      echo "@@STEP:snapshots:ERROR:Failed to inspect $list_failed config(s)"',
-      '    elif [ "$failed_total" -gt 0 ] && [ "$deleted_total" -eq 0 ]; then',
-      '      echo "@@STEP:snapshots:ERROR:Failed to delete $failed_total snapshot(s)"',
-      '    elif [ "$failed_total" -gt 0 ]; then',
-      '      echo "@@STEP:snapshots:WARN:Deleted $deleted_total, failed $failed_total ($preserved_total preserved)"',
-      '    elif [ "$sync_failed" -ne 0 ]; then',
-      '      echo "@@STEP:snapshots:WARN:Deleted $deleted_total, Limine sync failed"',
-      '    elif [ "$deleted_total" -gt 0 ]; then',
-      '      echo "@@STEP:snapshots:DONE:Deleted $deleted_total, preserved $preserved_total"',
-      '    elif [ "$preserved_total" -gt 0 ]; then',
-      '      echo "@@STEP:snapshots:DONE:Nothing to prune ($preserved_total preserved)"',
+      '    elif [ "$plan_changed" -ne 0 ]; then',
+      '      echo "@@SNAPSHOT_PLAN_CHANGED"',
+      '      echo "@@STEP:snapshots:WARN:Snapshot plan changed — confirm updated plan"',
       '    else',
-      '      echo "@@STEP:snapshots:DONE:No snapshots found"',
+      '      # Pass 2: delete only the verified, user-approved snapshot IDs',
+      '      for spec in "${APPROVED_ENTRIES[@]}"; do',
+      '        cfg="${spec%%:*}"',
+      '        approved_csv="${spec#*:}"',
+      '        [ -z "$approved_csv" ] && continue',
+      '        IFS=, read -r -a to_delete <<< "$approved_csv"',
+      '        echo "Config $cfg: deleting approved snapshots ${to_delete[*]}"',
+      '        for id in "${to_delete[@]}"; do',
+      '          if snapper -c "$cfg" delete --sync "$id" 2>&1; then',
+      '            deleted_total=$((deleted_total + 1))',
+      '          else',
+      '            failed_total=$((failed_total + 1))',
+      '            echo "Config $cfg: failed to delete #$id"',
+      '          fi',
+      '        done',
+      '      done',
+      '      if [ "$deleted_total" -gt 0 ] && command -v limine-snapper-sync >/dev/null 2>&1; then',
+      '        if ! limine-snapper-sync 2>&1; then',
+      '          sync_failed=1',
+      '          echo "limine-snapper-sync failed"',
+      '        fi',
+      '      fi',
+      '      if [ "$failed_total" -gt 0 ] && [ "$deleted_total" -eq 0 ]; then',
+      '        echo "@@STEP:snapshots:ERROR:Failed to delete $failed_total snapshot(s)"',
+      '      elif [ "$failed_total" -gt 0 ]; then',
+      '        echo "@@STEP:snapshots:WARN:Deleted $deleted_total, failed $failed_total ($preserved_total preserved)"',
+      '      elif [ "$sync_failed" -ne 0 ]; then',
+      '        echo "@@STEP:snapshots:WARN:Deleted $deleted_total, Limine sync failed"',
+      '      elif [ "$deleted_total" -gt 0 ]; then',
+      '        echo "@@STEP:snapshots:DONE:Deleted $deleted_total, preserved $preserved_total"',
+      '      elif [ "$preserved_total" -gt 0 ]; then',
+      '        echo "@@STEP:snapshots:DONE:Nothing to prune ($preserved_total preserved)"',
+      '      else',
+      '        echo "@@STEP:snapshots:DONE:No snapshots found"',
+      '      fi',
       '    fi',
       '  fi',
       'else',

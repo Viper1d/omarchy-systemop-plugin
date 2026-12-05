@@ -62,7 +62,24 @@ Panel {
   property bool loadingSnapshotPlan: false
   property var snapshotPlanEntries: []
   property bool snapshotPlanSnapperMissing: false
+  property bool snapshotPlanPrivilegedRun: false
+  property bool snapshotPlanAuthCancelled: false
+  property bool snapshotPlanChangedNotice: false
+  property var approvedSnapshotPlan: []
   property int cursorIndex: -1
+
+  readonly property bool snapshotPlanNeedsPrivilege: {
+    for (var i = 0; i < snapshotPlanEntries.length; i++) {
+      if (snapshotPlanEntries[i].mode !== "readable") return true
+    }
+    return false
+  }
+
+  readonly property bool snapshotPlanReady: {
+    if (loadingSnapshotPlan || snapshotPlanSnapperMissing || selectedSnapperConfigs.length === 0) return false
+    if (snapshotPlanEntries.length !== selectedSnapperConfigs.length) return false
+    return !snapshotPlanNeedsPrivilege
+  }
   property bool running: false
   property bool cancelled: false
   property bool waitingForAuth: false
@@ -208,6 +225,10 @@ Panel {
       rebootRecommended = true
       return
     }
+    if (trimmed === "@@SNAPSHOT_PLAN_CHANGED") {
+      snapshotPlanChangedNotice = true
+      return
+    }
     if (trimmed.indexOf("@@STEP:") === 0) {
       var parts = trimmed.split(":")
       if (parts.length >= 3) {
@@ -231,10 +252,13 @@ Panel {
     appendLog(trimmed)
   }
 
-  function requestSnapshotPlan() {
+  function requestSnapshotPlan(keepChangedNotice) {
     confirmingSnapshots = true
     snapshotPlanEntries = []
     snapshotPlanSnapperMissing = false
+    snapshotPlanPrivilegedRun = false
+    snapshotPlanAuthCancelled = false
+    if (!keepChangedNotice) snapshotPlanChangedNotice = false
     if (snapshotPlanProc.running) snapshotPlanProc.running = false
     if (selectedSnapperConfigs.length === 0) {
       loadingSnapshotPlan = false
@@ -245,30 +269,52 @@ Panel {
     snapshotPlanProc.running = true
   }
 
+  function requestPrivilegedSnapshotPlan() {
+    if (running || loadingSnapshotPlan || selectedSnapperConfigs.length === 0) return
+    snapshotPlanEntries = []
+    snapshotPlanSnapperMissing = false
+    snapshotPlanAuthCancelled = false
+    snapshotPlanPrivilegedRun = true
+    waitingForAuth = true
+    loadingSnapshotPlan = true
+    if (snapshotPlanProc.running) snapshotPlanProc.running = false
+    var cmd = Model.buildPrivilegedSnapshotPlanCommand(selectedSnapperConfigs, strings.t("polkit.previewReason"))
+    snapshotPlanProc.command = ["/bin/bash", "-c", cmd]
+    snapshotPlanProc.running = true
+  }
+
   function cancelSnapshotPlan() {
     confirmingSnapshots = false
     loadingSnapshotPlan = false
+    snapshotPlanPrivilegedRun = false
+    snapshotPlanAuthCancelled = false
+    snapshotPlanChangedNotice = false
+    waitingForAuth = false
     if (snapshotPlanProc.running) snapshotPlanProc.running = false
   }
 
   function startMaintenance() {
     if (running || !hasSelectedTasks) return
     if (isSnapshotTaskEnabled() && !confirmingSnapshots) {
-      requestSnapshotPlan()
+      requestSnapshotPlan(false)
       return
     }
     executeMaintenance()
   }
 
   function confirmAndRunMaintenance() {
-    if (running || loadingSnapshotPlan || selectedSnapperConfigs.length === 0 || snapshotPlanSnapperMissing) return
+    if (running || !snapshotPlanReady) return
+    approvedSnapshotPlan = Model.sanitizeApprovedSnapshotPlan(snapshotPlanEntries)
+    if (approvedSnapshotPlan.length !== selectedSnapperConfigs.length) return
     confirmingSnapshots = false
+    snapshotPlanChangedNotice = false
     executeMaintenance()
   }
 
   function executeMaintenance() {
     if (running || !hasSelectedTasks) return
     confirmingSnapshots = false
+    snapshotPlanChangedNotice = false
     running = true
     cancelled = false
     waitingForAuth = false
@@ -323,7 +369,7 @@ Panel {
     activeTaskTitle = ""
     statusKey = "status.waitingAuth"
     var rootScript = Model.buildRootScript(pendingRootIds, {
-      snapshotConfigs: root.selectedSnapperConfigs
+      approvedSnapshotPlan: root.approvedSnapshotPlan
     })
     var wrapper = Model.buildRootWrapperCommand(rootScript, strings.t("polkit.reason"))
     workerProc.command = ["/bin/bash", "-c", wrapper]
@@ -375,6 +421,9 @@ Panel {
       else statusKey = "status.done"
     }
     refreshStats()
+    if (!wasCancelled && snapshotPlanChangedNotice && isSnapshotTaskEnabled()) {
+      requestSnapshotPlan(true)
+    }
   }
 
   function moveCursor(dy) {
@@ -441,8 +490,14 @@ Panel {
         }
       }
     }
-    onExited: {
+    onExited: function(exitCode) {
+      var wasPriv = root.snapshotPlanPrivilegedRun
+      root.snapshotPlanPrivilegedRun = false
+      root.waitingForAuth = false
       root.loadingSnapshotPlan = false
+      if (wasPriv && (exitCode === 126 || exitCode === 127)) {
+        root.snapshotPlanAuthCancelled = true
+      }
     }
   }
 
@@ -1067,9 +1122,30 @@ Panel {
             }
 
             PlainText {
+              visible: root.snapshotPlanChangedNotice
+              width: parent.width
+              wrapMode: Text.WordWrap
+              text: strings.t("plan.changedNotice")
+              color: Commons.Color.urgent
+              font.family: Style.font.family
+              font.pixelSize: Style.font.caption
+              font.bold: true
+            }
+
+            PlainText {
+              visible: root.snapshotPlanAuthCancelled
+              width: parent.width
+              wrapMode: Text.WordWrap
+              text: strings.t("plan.previewAuthCancelled")
+              color: Commons.Color.urgent
+              font.family: Style.font.family
+              font.pixelSize: Style.font.caption
+            }
+
+            PlainText {
               visible: root.loadingSnapshotPlan
               width: parent.width
-              text: strings.t("plan.loading")
+              text: root.snapshotPlanPrivilegedRun ? strings.t("plan.loadingAdmin") : strings.t("plan.loading")
               color: root.labelText
               font.family: Style.font.family
               font.pixelSize: Style.font.caption
@@ -1130,10 +1206,18 @@ Panel {
               }
 
               Button {
-                text: strings.t("plan.confirm")
+                visible: !root.loadingSnapshotPlan && (root.snapshotPlanNeedsPrivilege || root.snapshotPlanAuthCancelled) && root.selectedSnapperConfigs.length > 0 && !root.snapshotPlanSnapperMissing
+                text: strings.t("plan.loadAdminPreview")
                 bordered: true
                 selected: true
-                enabled: !root.loadingSnapshotPlan && root.selectedSnapperConfigs.length > 0 && !root.snapshotPlanSnapperMissing
+                onClicked: root.requestPrivilegedSnapshotPlan()
+              }
+
+              Button {
+                text: strings.t("plan.confirm")
+                bordered: true
+                selected: root.snapshotPlanReady
+                enabled: root.snapshotPlanReady
                 onClicked: root.confirmAndRunMaintenance()
               }
             }
