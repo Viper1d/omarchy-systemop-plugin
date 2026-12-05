@@ -1,0 +1,70 @@
+{
+  "title": "SystemOP",
+  "tooltip.idle": "SystemOP — klicka för underhållspanelen",
+  "tooltip.updates": {
+    "one": "SystemOP — %1 väntande uppdatering",
+    "other": "SystemOP — %1 väntande uppdateringar"
+  },
+  "tooltip.failed": {
+    "one": "SystemOP — %1 misslyckad tjänst",
+    "other": "SystemOP — %1 misslyckade tjänster"
+  },
+  "tooltip.running": "SystemOP — underhåll pågår",
+  "action.refresh": "Uppdatera",
+  "action.log": "Logg",
+  "action.toggleAll": "Växla alla (A)",
+  "action.run": "Kör underhåll (Space)",
+  "action.cancel": "Avbryt (Space)",
+  "card.disk": "DISK",
+  "card.updates": "UPPDATERINGAR",
+  "card.updatesSub": "Officiella + AUR",
+  "card.upToDate": "Uppdaterat",
+  "card.pendingUpdates": {
+    "one": "%1 väntar",
+    "other": "%1 väntar"
+  },
+  "card.caches": "CACHE",
+  "card.boot": "/boot: %1",
+  "card.health": "HÄLSA",
+  "card.optimal": "Optimal",
+  "card.failedUnits": {
+    "one": "%1 fel",
+    "other": "%1 fel"
+  },
+  "card.orphans": {
+    "one": "%1 överblivet",
+    "other": "%1 överblivna"
+  },
+  "section.tasks": "UNDERHÅLLSUPPGIFTER",
+  "badge.admin": "ADMIN",
+  "task.user_cache.title": "Användar- och webbläsarcache",
+  "task.user_cache.desc": "Rensa Chrome, tracker3, Omarchy, yay, mise, pip och miniatyrcache; rensa gamla verktygsversioner",
+  "task.mise_update.title": "Uppdatera mise-verktyg",
+  "task.mise_update.desc": "Uppgradera aktiva mise-hanterade CLI-verktyg till senaste version",
+  "task.sys_update.title": "System-, AUR- och firmware-uppdateringar",
+  "task.sys_update.desc": "Ta snapshot, uppdatera nyckelringar, Omarchy/Arch- & AUR-paket, ta bort överblivna paket och kontrollera firmware",
+  "task.pkg_journal.title": "Rensa Pacman-cache och journal",
+  "task.pkg_journal.desc": "Töm pacmans paketcache och komprimera systemd-journaler (7 dagar / 50 MB)",
+  "task.snapshots.title": "Rensa Snapper-snapshots",
+  "task.snapshots.desc": "Ta bort alla Snapper-snapshots utom den senaste och synka Limine-startposter",
+  "task.trim_health.title": "SSD TRIM och systemhälsa",
+  "task.trim_health.desc": "Kör SSD TRIM och verifiera Btrfs-enhetsstatus, pacman-databas och systemd-tjänster",
+  "status.ready": "Space kör · 1–6 växla · R uppdatera · L logg",
+  "status.scanning": "Skannar systemet...",
+  "status.runningUser": "Kör användarunderhåll...",
+  "status.waitingAuth": "Väntar på administratörsautentisering...",
+  "status.finalizing": "Slutför AUR, migreringar och statuskontroller...",
+  "status.cancelling": "Avbryter...",
+  "status.cancelled": "Underhåll avbrutet.",
+  "status.authCancelled": "Administratörsautentisering avbröts.",
+  "status.done": "Systemet är rent och uppdaterat.",
+  "status.doneReboot": "Systemet är rent och uppdaterat. Omstart rekommenderas.",
+  "status.doneErrors": "Underhåll slutfört med fel.",
+  "status.freed": "%1 frigjort",
+  "status.runningTask": "Kör...",
+  "status.completed": "Klar",
+  "status.completedWarn": "Klar med varningar",
+  "status.failed": "Misslyckades",
+  "polkit.reason": "SystemOP behöver administratörsbehörighet för att köra systemunderhåll",
+  "log.empty": "Ingen utdata ännu."
+}

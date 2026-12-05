@@ -1,0 +1,70 @@
+{
+  "title": "SystemOP",
+  "tooltip.idle": "SystemOP — click for maintenance panel",
+  "tooltip.updates": {
+    "one": "SystemOP — %1 update pending",
+    "other": "SystemOP — %1 updates pending"
+  },
+  "tooltip.failed": {
+    "one": "SystemOP — %1 failed service",
+    "other": "SystemOP — %1 failed services"
+  },
+  "tooltip.running": "SystemOP — maintenance running",
+  "action.refresh": "Refresh",
+  "action.log": "Log",
+  "action.toggleAll": "Toggle all (A)",
+  "action.run": "Run Maintenance (Space)",
+  "action.cancel": "Cancel (Space)",
+  "card.disk": "DISK",
+  "card.updates": "UPDATES",
+  "card.updatesSub": "Official + AUR",
+  "card.upToDate": "Up to date",
+  "card.pendingUpdates": {
+    "one": "%1 pending",
+    "other": "%1 pending"
+  },
+  "card.caches": "CACHES",
+  "card.boot": "/boot: %1",
+  "card.health": "HEALTH",
+  "card.optimal": "Optimal",
+  "card.failedUnits": {
+    "one": "%1 failed",
+    "other": "%1 failed"
+  },
+  "card.orphans": {
+    "one": "%1 orphan",
+    "other": "%1 orphans"
+  },
+  "section.tasks": "MAINTENANCE TASKS",
+  "badge.admin": "ADMIN",
+  "task.user_cache.title": "User & Browser Caches",
+  "task.user_cache.desc": "Clear Chrome, tracker3, Omarchy, yay, mise, pip, and thumbnail caches; prune old tool versions",
+  "task.mise_update.title": "Update mise Tools",
+  "task.mise_update.desc": "Upgrade active mise-managed CLI tools to their latest releases",
+  "task.sys_update.title": "System, AUR & Firmware Updates",
+  "task.sys_update.desc": "Snapshot root, update keyrings, Omarchy/Arch & AUR packages, remove orphans, and check firmware",
+  "task.pkg_journal.title": "Pacman Cache & Journal Cleanup",
+  "task.pkg_journal.desc": "Clear pacman package cache and vacuum systemd journal (7 days / 50 MB)",
+  "task.snapshots.title": "Prune Snapper Snapshots",
+  "task.snapshots.desc": "Delete all Snapper snapshots except the latest and sync Limine boot entries",
+  "task.trim_health.title": "SSD TRIM & System Health",
+  "task.trim_health.desc": "Run SSD TRIM and verify Btrfs device stats, pacman database, and systemd units",
+  "status.ready": "Space to run · 1–6 toggle · R refresh · L log",
+  "status.scanning": "Scanning system...",
+  "status.runningUser": "Running user maintenance...",
+  "status.waitingAuth": "Waiting for administrator authentication...",
+  "status.finalizing": "Finalizing AUR, migrations, and status checks...",
+  "status.cancelling": "Cancelling...",
+  "status.cancelled": "Maintenance cancelled.",
+  "status.authCancelled": "Administrator authentication was cancelled.",
+  "status.done": "System is clean and up to date.",
+  "status.doneReboot": "System is clean and up to date. Reboot recommended.",
+  "status.doneErrors": "Maintenance finished with errors.",
+  "status.freed": "%1 freed",
+  "status.runningTask": "Running...",
+  "status.completed": "Completed",
+  "status.completedWarn": "Completed with warnings",
+  "status.failed": "Failed",
+  "polkit.reason": "SystemOP needs administrator access to run system maintenance",
+  "log.empty": "No output yet."
+}

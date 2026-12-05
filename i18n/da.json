@@ -1,0 +1,70 @@
+{
+  "title": "SystemOP",
+  "tooltip.idle": "SystemOP — klik for vedligeholdelsespanelet",
+  "tooltip.updates": {
+    "one": "SystemOP — %1 afventende opdatering",
+    "other": "SystemOP — %1 afventende opdateringer"
+  },
+  "tooltip.failed": {
+    "one": "SystemOP — %1 fejlet tjeneste",
+    "other": "SystemOP — %1 fejlede tjenester"
+  },
+  "tooltip.running": "SystemOP — vedligeholdelse kører",
+  "action.refresh": "Opdater",
+  "action.log": "Log",
+  "action.toggleAll": "Skift alle (A)",
+  "action.run": "Kør vedligeholdelse (Space)",
+  "action.cancel": "Annuller (Space)",
+  "card.disk": "DISK",
+  "card.updates": "OPDATERINGER",
+  "card.updatesSub": "Officielle + AUR",
+  "card.upToDate": "Opdateret",
+  "card.pendingUpdates": {
+    "one": "%1 afventer",
+    "other": "%1 afventer"
+  },
+  "card.caches": "CACHE",
+  "card.boot": "/boot: %1",
+  "card.health": "SUNDHED",
+  "card.optimal": "Optimal",
+  "card.failedUnits": {
+    "one": "%1 fejl",
+    "other": "%1 fejl"
+  },
+  "card.orphans": {
+    "one": "%1 forældreløs",
+    "other": "%1 forældreløse"
+  },
+  "section.tasks": "VEDLIGEHOLDELSESOPGAVER",
+  "badge.admin": "ADMIN",
+  "task.user_cache.title": "Bruger- og browsercache",
+  "task.user_cache.desc": "Ryd Chrome, tracker3, Omarchy, yay, mise, pip og miniaturecache; fjern gamle værktøjsversioner",
+  "task.mise_update.title": "Opdater mise-værktøjer",
+  "task.mise_update.desc": "Opgrader aktive mise-styrede CLI-værktøjer til seneste udgivelse",
+  "task.sys_update.title": "System-, AUR- og firmwareopdateringer",
+  "task.sys_update.desc": "Tag snapshot, opdater nøgleringe, Omarchy/Arch- & AUR-pakker, fjern forældreløse pakker og tjek firmware",
+  "task.pkg_journal.title": "Ryd Pacman-cache og journal",
+  "task.pkg_journal.desc": "Ryd pacmans pakkecache og komprimer systemd-journaler (7 dage / 50 MB)",
+  "task.snapshots.title": "Ryd Snapper-snapshots",
+  "task.snapshots.desc": "Slet alle Snapper-snapshots undtagen det nyeste og synkroniser Limine-opstartsposter",
+  "task.trim_health.title": "SSD TRIM og systemsundhed",
+  "task.trim_health.desc": "Kør SSD TRIM og kontroller Btrfs-enhedsstatus, pacman-database og systemd-tjenester",
+  "status.ready": "Space kør · 1–6 skift · R opdater · L log",
+  "status.scanning": "Scanner system...",
+  "status.runningUser": "Kører brugervedligeholdelse...",
+  "status.waitingAuth": "Venter på administratorgodkendelse...",
+  "status.finalizing": "Afslutter AUR, migreringer og statustjek...",
+  "status.cancelling": "Annullerer...",
+  "status.cancelled": "Vedligeholdelse annulleret.",
+  "status.authCancelled": "Administratorgodkendelse blev annulleret.",
+  "status.done": "Systemet er rent og opdateret.",
+  "status.doneReboot": "Systemet er rent og opdateret. Genstart anbefales.",
+  "status.doneErrors": "Vedligeholdelse afsluttet med fejl.",
+  "status.freed": "%1 frigjort",
+  "status.runningTask": "Kører...",
+  "status.completed": "Færdig",
+  "status.completedWarn": "Færdig med advarsler",
+  "status.failed": "Fejlede",
+  "polkit.reason": "SystemOP kræver administratoradgang for at køre systemvedligeholdelse",
+  "log.empty": "Ingen output endnu."
+}
