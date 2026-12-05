@@ -32,7 +32,7 @@ function defaultTasks() {
     { id: "mise_update", requiresRoot: false, enabled: true, status: "idle", detail: "" },
     { id: "sys_update", requiresRoot: true, enabled: true, status: "idle", detail: "" },
     { id: "pkg_journal", requiresRoot: true, enabled: true, status: "idle", detail: "" },
-    { id: "snapshots", requiresRoot: true, enabled: true, status: "idle", detail: "" },
+    { id: "snapshots", requiresRoot: true, enabled: false, status: "idle", detail: "" },
     { id: "trim_health", requiresRoot: true, enabled: true, status: "idle", detail: "" }
   ]
 }
