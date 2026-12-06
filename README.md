@@ -74,7 +74,7 @@ omarchy-shell viper1d.systemop refresh
 
 ## Latest Changes & Updates
 
-- **v1.00 — First Stable Release:** Promoted the plugin to `v1.00` with an updated panel screenshot showcasing live telemetry, safe defaults (Snapper pruning off by default), trusted root-owned privilege helpers, and full keyboard navigation.
+- **v1.0.0 — First Stable Release:** Promoted the plugin to `v1.0.0` with an updated panel screenshot showcasing live telemetry, safe defaults (Snapper pruning off by default), trusted root-owned privilege helpers, and full keyboard navigation.
 - **v0.1.6 — Trusted Root-Owned Helpers:** Replaced temporary user-writable `pkexec` shell scripts with separate root-owned helpers (`/usr/lib/systemop/systemop-snapshot-preview` for read-only previews and `/usr/lib/systemop/systemop-maintenance` for maintenance) verified for `root:root` ownership and non-writable permissions before elevation.
 - **v0.1.5 — Mandatory Preview & Plan Drift Recheck:** Blocked snapshot deletion until every selected config has been previewed (adding a dedicated read-only **Load Preview (Admin)** action for root-only configs), enforced deletion of approved IDs only, and aborted with a new confirmation prompt if the snapshot list changes before deletion.
 - **v0.1.4 — Scoped Configs, Retention Policy & Result Reporting:** Added explicit Snapper configuration selector chips, preserved manually retained (`cleanup` unset) and `important=yes` snapshots alongside booted/latest snapshots, added pre-authorization plan review, and reported actual per-snapshot deletion successes and failures.
