@@ -3,6 +3,10 @@
 set -eu
 
 ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
+if [ -L /usr/lib/systemop ] || [ -L /usr/lib/systemop/systemop-snapshot-preview ] || [ -L /usr/lib/systemop/systemop-maintenance ]; then
+  echo "Refusing to install through a symlink under /usr/lib/systemop" >&2
+  exit 1
+fi
 sudo install -Dm755 -o root -g root "$ROOT/helpers/systemop-snapshot-preview" /usr/lib/systemop/systemop-snapshot-preview
 sudo install -Dm755 -o root -g root "$ROOT/helpers/systemop-maintenance" /usr/lib/systemop/systemop-maintenance
 echo "Installed trusted helpers to /usr/lib/systemop/"

@@ -24,16 +24,15 @@ Pure-QML bar widget and keyboard-driven maintenance panel for the [Omarchy](http
 
 ## Installation
 
-Install directly from GitHub with the Omarchy CLI and add the widget to your bar:
+Install and enable directly from GitHub with the Omarchy CLI (uses `defaultSection: "right"` automatically):
 
 ```sh
-omarchy plugin install https://github.com/Viper1d/omarchy-systemop-plugin
-omarchy bar put viper1d.systemop --section right
+omarchy plugin add https://github.com/Viper1d/omarchy-systemop-plugin --enable
 ```
 
 ### Trusted Privileged Helpers
 
-SystemOP never passes user-writable temporary scripts to `pkexec`. Privileged operations use root-owned helpers (`0755`, `root:root`) installed under `/usr/lib/systemop/`:
+SystemOP runs root-level maintenance (`pacman`, `snapper`, `paccache`, `fstrim`) and never passes user-writable temporary scripts to `pkexec`. Because runtime-only elevation without root-owned helpers would be unsafe, privileged operations require root-owned helpers (`0755`, `root:root`) installed under `/usr/lib/systemop/`:
 
 - `/usr/lib/systemop/systemop-snapshot-preview` — strictly read-only Snapper preview accepting only validated configuration names (falls back to root-owned `/usr/bin/snapper` when absent).
 - `/usr/lib/systemop/systemop-maintenance` — privileged maintenance helper accepting only validated task flags and approved `--snapshots-plan <cfg:ids>` data arguments.
@@ -43,6 +42,14 @@ If you installed the [SystemOP Arch package](https://github.com/Viper1d/systemop
 ```sh
 ~/.config/omarchy/plugins/viper1d.systemop/bin/install-helpers
 ```
+
+### Updating
+
+```sh
+omarchy plugin update viper1d.systemop
+```
+
+If a release updates the privileged helpers, re-run `~/.config/omarchy/plugins/viper1d.systemop/bin/install-helpers`.
 
 ### Uninstall
 
