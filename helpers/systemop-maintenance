@@ -9,6 +9,139 @@ run_pkg_journal=0
 run_snapshots=0
 run_trim_health=0
 APPROVED_ENTRIES=()
+exit_code=0
+
+trim_csv_field() {
+  local v="${1:-}"
+  v="${v//\"/}"
+  v="${v#"${v%%[![:space:]]*}"}"
+  v="${v%"${v##*[![:space:]]}"}"
+  printf "%s" "$v"
+}
+
+extract_snapshot_id() {
+  local text="$1"
+  local -a ids=()
+  local match id first
+  while [[ "$text" =~ (^|[[:space:],/=])\.snapshots/([0-9]+)/snapshot([[:space:],/]|$) ]]; do
+    match="${BASH_REMATCH[0]}"
+    id="${BASH_REMATCH[2]}"
+    ids+=("$id")
+    text="${text#*"$match"}"
+  done
+  if [ "${#ids[@]}" -eq 0 ]; then
+    return 1
+  fi
+  first="${ids[0]}"
+  for id in "${ids[@]}"; do
+    [ "$id" = "$first" ] || return 2
+  done
+  printf "%s" "$first"
+  return 0
+}
+
+inspect_mount_snapshot() {
+  local target="$1"
+  local fsroot="" mnt_opts="" fs_snap="" opt_snap="" rc=0
+  MOUNT_SNAP_STATE="unknown"
+  MOUNT_SNAP_ID=""
+
+  command -v findmnt >/dev/null 2>&1 || return 0
+  if ! fsroot="$(findmnt -n -o FSROOT --target "$target" 2>/dev/null)" || [ -z "$fsroot" ]; then
+    return 0
+  fi
+  mnt_opts="$(findmnt -n -o OPTIONS --target "$target" 2>/dev/null || true)"
+
+  if [[ "$fsroot" == *".snapshots"* ]]; then
+    if fs_snap="$(extract_snapshot_id "$fsroot")"; then
+      :
+    else
+      rc=$?
+      [ "$rc" -ne 0 ] && return 0
+    fi
+  fi
+  if [[ "$mnt_opts" == *".snapshots"* ]]; then
+    if opt_snap="$(extract_snapshot_id "$mnt_opts")"; then
+      :
+    else
+      rc=$?
+      [ "$rc" -ne 0 ] && return 0
+    fi
+  fi
+  if [ -n "$fs_snap" ] && [ -n "$opt_snap" ] && [ "$fs_snap" != "$opt_snap" ]; then
+    return 0
+  fi
+  if [ -n "$fs_snap" ]; then
+    MOUNT_SNAP_ID="$fs_snap"
+    MOUNT_SNAP_STATE="snapshot"
+  elif [ -n "$opt_snap" ]; then
+    MOUNT_SNAP_ID="$opt_snap"
+    MOUNT_SNAP_STATE="snapshot"
+  else
+    MOUNT_SNAP_STATE="normal"
+  fi
+}
+
+detect_booted_snapshot() {
+  local cmdline="" cmd_snap="" rc=0
+  BOOT_STATE="unknown"
+  BOOTED_SNAP=""
+
+  if [ ! -r /proc/cmdline ]; then
+    return 0
+  fi
+  if ! cmdline="$(cat /proc/cmdline 2>/dev/null)" || [ -z "$cmdline" ]; then
+    return 0
+  fi
+
+  inspect_mount_snapshot "/"
+  if [ "$MOUNT_SNAP_STATE" = "unknown" ]; then
+    return 0
+  fi
+
+  if [[ "$cmdline" == *".snapshots"* ]]; then
+    if cmd_snap="$(extract_snapshot_id "$cmdline")"; then
+      :
+    else
+      rc=$?
+      [ "$rc" -ne 0 ] && return 0
+    fi
+  fi
+
+  if [ -n "$cmd_snap" ] && [ -n "$MOUNT_SNAP_ID" ] && [ "$cmd_snap" != "$MOUNT_SNAP_ID" ]; then
+    return 0
+  fi
+  if [ -n "$cmd_snap" ]; then
+    BOOTED_SNAP="$cmd_snap"
+    BOOT_STATE="snapshot"
+  elif [ -n "$MOUNT_SNAP_ID" ]; then
+    BOOTED_SNAP="$MOUNT_SNAP_ID"
+    BOOT_STATE="snapshot"
+  else
+    BOOT_STATE="normal"
+  fi
+}
+
+lookup_config_subvol() {
+  local target_cfg="$1"
+  local configs_csv="$2"
+  local header="" raw_cfg="" raw_subvol="" c_name="" s_val=""
+  header="$(printf "%s\n" "$configs_csv" | head -n 1 | tr -d '\"[:space:]' | tr '[:upper:]' '[:lower:]')"
+  [[ "$header" == config,subvolume* ]] || return 1
+  while IFS=, read -r raw_cfg raw_subvol _; do
+    c_name="$(trim_csv_field "$raw_cfg")"
+    if [ "$c_name" = "$target_cfg" ]; then
+      s_val="$(trim_csv_field "${raw_subvol:-}")"
+      [ -n "$s_val" ] && [[ "$s_val" == /* ]] || return 1
+      while [ "$s_val" != "/" ] && [[ "$s_val" == */ ]]; do
+        s_val="${s_val%/}"
+      done
+      printf "%s" "$s_val"
+      return 0
+    fi
+  done < <(printf "%s\n" "$configs_csv" | tail -n +2)
+  return 1
+}
 
 while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -47,38 +180,67 @@ done
 
 if [ "$run_sys_update" -eq 1 ]; then
   echo "@@STEP:sys_update:START"
+  pre_snap_ok=1
   if command -v snapper >/dev/null 2>&1; then
-    if snapper --csvout list-configs 2>/dev/null | awk -F, 'NR>1 {print $1}' | grep -qx 'root'; then
-      desc="$(/usr/share/omarchy/bin/omarchy-version 2>/dev/null || echo systemop)"
-      new_snap="$(snapper -c root create -c number -d "$desc" -p 2>&1 || true)"
-      [ -n "$new_snap" ] && echo "Created pre-update snapshot #$new_snap ($desc)"
-    fi
-  fi
-  keyrings=(archlinux-keyring)
-  if pacman -Qq omarchy-keyring >/dev/null 2>&1; then
-    keyrings=(omarchy-keyring archlinux-keyring)
-  fi
-  pacman -Sy --needed --noconfirm "${keyrings[@]}" 2>&1 || true
-  scope=()
-  if [ -d /run/systemd/system ] && [ ! -L /run/systemd/system ] && command -v systemd-run >/dev/null 2>&1; then
-    scope=(systemd-run --scope --quiet --collect)
-  fi
-  if env OMARCHY_UPDATE_PACMAN=1 "${scope[@]}" pacman -Syu --noconfirm --overwrite '/usr/share/omarchy/*' 2>&1; then
-    mapfile -t orphans < <(pacman -Qdtq 2>/dev/null || true)
-    orphan_note=""
-    if [ "${#orphans[@]}" -gt 0 ]; then
-      echo "Removing orphan packages: ${orphans[*]}"
-      if pacman -Rns --noconfirm "${orphans[@]}" 2>&1; then
-        orphan_note=" · ${#orphans[@]} orphan(s) removed"
+    sys_configs_out=""
+    if ! sys_configs_out="$(snapper --csvout list-configs)"; then
+      echo "Failed to inspect Snapper configurations"
+      pre_snap_ok=0
+    else
+      sys_header="$(printf "%s\n" "$sys_configs_out" | head -n 1 | tr -d '\"[:space:]' | tr '[:upper:]' '[:lower:]')"
+      if [[ "$sys_header" != config,subvolume* ]]; then
+        echo "Unexpected output from snapper list-configs"
+        pre_snap_ok=0
+      elif lookup_config_subvol "root" "$sys_configs_out" >/dev/null; then
+        desc="$(/usr/share/omarchy/bin/omarchy-version 2>/dev/null || echo systemop)"
+        pre_snap_ok=0
+        new_snap=""
+        if new_snap="$(snapper -c root create -c number -d "$desc" -p)"; then
+          snap_id="$(printf "%s\n" "$new_snap" | tail -n 1 | tr -d '[:space:]')"
+          if [[ "$snap_id" =~ ^[0-9]+$ ]] && [ "$snap_id" -gt 0 ]; then
+            echo "Created pre-update snapshot #$snap_id ($desc)"
+            pre_snap_ok=1
+          else
+            echo "Snapper returned an invalid pre-update snapshot ID: $new_snap"
+          fi
+        else
+          echo "Failed to create pre-update Snapper snapshot"
+        fi
       fi
     fi
-    if command -v fwupdmgr >/dev/null 2>&1; then
-      fwupdmgr refresh --force 2>&1 || true
-      fwupdmgr get-updates --no-unreported-check 2>&1 || true
-    fi
-    echo "@@STEP:sys_update:DONE:System up to date${orphan_note}"
+  fi
+
+  if [ "$pre_snap_ok" -ne 1 ]; then
+    echo "@@STEP:sys_update:ERROR:Pre-update snapshot failed — upgrade aborted"
+    exit_code=1
   else
-    echo "@@STEP:sys_update:ERROR:pacman upgrade failed"
+    keyrings=(archlinux-keyring)
+    if pacman -Qq omarchy-keyring >/dev/null 2>&1; then
+      keyrings=(omarchy-keyring archlinux-keyring)
+    fi
+    pacman -Sy --needed --noconfirm "${keyrings[@]}" 2>&1 || true
+    scope=()
+    if [ -d /run/systemd/system ] && [ ! -L /run/systemd/system ] && command -v systemd-run >/dev/null 2>&1; then
+      scope=(systemd-run --scope --quiet --collect)
+    fi
+    if env OMARCHY_UPDATE_PACMAN=1 "${scope[@]}" pacman -Syu --noconfirm --overwrite '/usr/share/omarchy/*' 2>&1; then
+      mapfile -t orphans < <(pacman -Qdtq 2>/dev/null || true)
+      orphan_note=""
+      if [ "${#orphans[@]}" -gt 0 ]; then
+        echo "Removing orphan packages: ${orphans[*]}"
+        if pacman -Rns --noconfirm "${orphans[@]}" 2>&1; then
+          orphan_note=" · ${#orphans[@]} orphan(s) removed"
+        fi
+      fi
+      if command -v fwupdmgr >/dev/null 2>&1; then
+        fwupdmgr refresh --force 2>&1 || true
+        fwupdmgr get-updates --no-unreported-check 2>&1 || true
+      fi
+      echo "@@STEP:sys_update:DONE:System up to date${orphan_note}"
+    else
+      echo "@@STEP:sys_update:ERROR:pacman upgrade failed"
+      exit_code=1
+    fi
   fi
 fi
 
@@ -108,27 +270,72 @@ if [ "$run_snapshots" -eq 1 ]; then
       list_failed=0
       plan_changed=0
       sync_failed=0
-      booted_snap="$(sed -n 's#.*rootflags=[^ ]*subvol=[^ ,]*/\.snapshots/\([0-9]*\)/snapshot.*#\1#p' /proc/cmdline 2>/dev/null || true)"
+      list_configs_out=""
+      list_configs_ok=0
+      if list_configs_out="$(snapper --csvout list-configs)"; then
+        list_configs_ok=1
+      else
+        echo "Failed to inspect Snapper configurations — refusing to prune"
+      fi
+      detect_booted_snapshot
       # Pass 1: recheck every approved config for eligibility and plan drift before deleting anything
       for spec in "${APPROVED_ENTRIES[@]}"; do
         cfg="${spec%%:*}"
         approved_csv="${spec#*:}"
-        subvol="$(snapper --csvout list-configs 2>/dev/null | awk -F, -v c="$cfg" 'NR>1 && $1==c {print $2; exit}')"
-        if ! snap_out="$(snapper --csvout -c "$cfg" list --columns number,cleanup,userdata 2>&1)"; then
+        if [ "$list_configs_ok" -ne 1 ]; then
+          list_failed=$((list_failed + 1))
+          continue
+        fi
+        if ! subvol="$(lookup_config_subvol "$cfg" "$list_configs_out")"; then
+          echo "Config $cfg: cannot determine Snapper subvolume — refusing to prune"
+          list_failed=$((list_failed + 1))
+          continue
+        fi
+        if [ "$subvol" = "/" ] && [ "$BOOT_STATE" = "unknown" ]; then
+          echo "Config $cfg: cannot verify booted snapshot state — refusing to prune"
+          list_failed=$((list_failed + 1))
+          continue
+        fi
+        cfg_snap=""
+        if [ "$subvol" != "/" ]; then
+          inspect_mount_snapshot "$subvol"
+          if [ "$MOUNT_SNAP_STATE" = "unknown" ]; then
+            echo "Config $cfg: cannot verify mounted snapshot state for $subvol — refusing to prune"
+            list_failed=$((list_failed + 1))
+            continue
+          fi
+          cfg_snap="$MOUNT_SNAP_ID"
+        fi
+        if ! snap_out="$(snapper --csvout -c "$cfg" list --columns number,active,default,cleanup,userdata 2>&1)"; then
           echo "Config $cfg: failed to list snapshots: $snap_out"
+          list_failed=$((list_failed + 1))
+          continue
+        fi
+        snap_header="$(printf "%s\n" "$snap_out" | head -n 1 | tr -d '\"[:space:]' | tr '[:upper:]' '[:lower:]')"
+        if [ "$snap_header" != "number,active,default,cleanup,userdata" ]; then
+          echo "Config $cfg: unexpected snapshot list header — refusing to prune"
           list_failed=$((list_failed + 1))
           continue
         fi
         auto_ids=()
         cfg_preserved=0
-        while IFS=, read -r raw_id raw_cleanup raw_userdata; do
-          id="${raw_id//\"/}"
-          id="${id//[[:space:]]/}"
+        while IFS=, read -r raw_id raw_active raw_default raw_cleanup raw_userdata; do
+          id="$(trim_csv_field "$raw_id")"
           [[ "$id" =~ ^[0-9]+$ ]] && [ "$id" -gt 0 ] || continue
-          cleanup="${raw_cleanup//\"/}"
-          cleanup="${cleanup//[[:space:]]/}"
+          active="$(trim_csv_field "${raw_active:-}" | tr '[:upper:]' '[:lower:]')"
+          is_default="$(trim_csv_field "${raw_default:-}" | tr '[:upper:]' '[:lower:]')"
+          cleanup="$(trim_csv_field "${raw_cleanup:-}")"
           userdata="${raw_userdata:-}"
-          if [ "$subvol" = "/" ] && [ -n "$booted_snap" ] && [ "$id" = "$booted_snap" ]; then
+          if [ "$active" = "yes" ] || [ "$active" = "true" ] || [ "$active" = "1" ] ||
+             [ "$is_default" = "yes" ] || [ "$is_default" = "true" ] || [ "$is_default" = "1" ]; then
+            cfg_preserved=$((cfg_preserved + 1))
+            continue
+          fi
+          if [ "$subvol" = "/" ] && [ "$BOOT_STATE" = "snapshot" ] && [ "$id" = "$BOOTED_SNAP" ]; then
+            cfg_preserved=$((cfg_preserved + 1))
+            continue
+          fi
+          if [ -n "$cfg_snap" ] && [ "$id" = "$cfg_snap" ]; then
             cfg_preserved=$((cfg_preserved + 1))
             continue
           fi
@@ -161,7 +368,8 @@ if [ "$run_snapshots" -eq 1 ]; then
         fi
       done
       if [ "$list_failed" -gt 0 ]; then
-        echo "@@STEP:snapshots:ERROR:Failed to inspect $list_failed config(s)"
+        echo "@@STEP:snapshots:ERROR:Failed to verify $list_failed config(s) — no snapshots deleted"
+        exit_code=1
       elif [ "$plan_changed" -ne 0 ]; then
         echo "@@SNAPSHOT_PLAN_CHANGED"
         echo "@@STEP:snapshots:WARN:Snapshot plan changed — confirm updated plan"
@@ -190,8 +398,10 @@ if [ "$run_snapshots" -eq 1 ]; then
         fi
         if [ "$failed_total" -gt 0 ] && [ "$deleted_total" -eq 0 ]; then
           echo "@@STEP:snapshots:ERROR:Failed to delete $failed_total snapshot(s)"
+          exit_code=1
         elif [ "$failed_total" -gt 0 ]; then
           echo "@@STEP:snapshots:WARN:Deleted $deleted_total, failed $failed_total ($preserved_total preserved)"
+          exit_code=1
         elif [ "$sync_failed" -ne 0 ]; then
           echo "@@STEP:snapshots:WARN:Deleted $deleted_total, Limine sync failed"
         elif [ "$deleted_total" -gt 0 ]; then
@@ -234,3 +444,5 @@ if [ "$run_trim_health" -eq 1 ]; then
     IFS=', '; echo "@@STEP:trim_health:WARN:${warnings[*]}"
   fi
 fi
+
+exit "$exit_code"

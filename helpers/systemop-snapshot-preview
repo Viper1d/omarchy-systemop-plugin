@@ -13,27 +13,199 @@ if [ "$#" -eq 0 ]; then
   exit 0
 fi
 
-booted_snap="$(sed -n 's#.*rootflags=[^ ]*subvol=[^ ,]*/\.snapshots/\([0-9]*\)/snapshot.*#\1#p' /proc/cmdline 2>/dev/null || true)"
+trim_csv_field() {
+  local v="${1:-}"
+  v="${v//\"/}"
+  v="${v#"${v%%[![:space:]]*}"}"
+  v="${v%"${v##*[![:space:]]}"}"
+  printf "%s" "$v"
+}
+
+extract_snapshot_id() {
+  local text="$1"
+  local -a ids=()
+  local match id first
+  while [[ "$text" =~ (^|[[:space:],/=])\.snapshots/([0-9]+)/snapshot([[:space:],/]|$) ]]; do
+    match="${BASH_REMATCH[0]}"
+    id="${BASH_REMATCH[2]}"
+    ids+=("$id")
+    text="${text#*"$match"}"
+  done
+  if [ "${#ids[@]}" -eq 0 ]; then
+    return 1
+  fi
+  first="${ids[0]}"
+  for id in "${ids[@]}"; do
+    [ "$id" = "$first" ] || return 2
+  done
+  printf "%s" "$first"
+  return 0
+}
+
+inspect_mount_snapshot() {
+  local target="$1"
+  local fsroot="" mnt_opts="" fs_snap="" opt_snap="" rc=0
+  MOUNT_SNAP_STATE="unknown"
+  MOUNT_SNAP_ID=""
+
+  command -v findmnt >/dev/null 2>&1 || return 0
+  if ! fsroot="$(findmnt -n -o FSROOT --target "$target" 2>/dev/null)" || [ -z "$fsroot" ]; then
+    return 0
+  fi
+  mnt_opts="$(findmnt -n -o OPTIONS --target "$target" 2>/dev/null || true)"
+
+  if [[ "$fsroot" == *".snapshots"* ]]; then
+    if fs_snap="$(extract_snapshot_id "$fsroot")"; then
+      :
+    else
+      rc=$?
+      [ "$rc" -ne 0 ] && return 0
+    fi
+  fi
+  if [[ "$mnt_opts" == *".snapshots"* ]]; then
+    if opt_snap="$(extract_snapshot_id "$mnt_opts")"; then
+      :
+    else
+      rc=$?
+      [ "$rc" -ne 0 ] && return 0
+    fi
+  fi
+  if [ -n "$fs_snap" ] && [ -n "$opt_snap" ] && [ "$fs_snap" != "$opt_snap" ]; then
+    return 0
+  fi
+  if [ -n "$fs_snap" ]; then
+    MOUNT_SNAP_ID="$fs_snap"
+    MOUNT_SNAP_STATE="snapshot"
+  elif [ -n "$opt_snap" ]; then
+    MOUNT_SNAP_ID="$opt_snap"
+    MOUNT_SNAP_STATE="snapshot"
+  else
+    MOUNT_SNAP_STATE="normal"
+  fi
+}
+
+detect_booted_snapshot() {
+  local cmdline="" cmd_snap="" rc=0
+  BOOT_STATE="unknown"
+  BOOTED_SNAP=""
+
+  if [ ! -r /proc/cmdline ]; then
+    return 0
+  fi
+  if ! cmdline="$(cat /proc/cmdline 2>/dev/null)" || [ -z "$cmdline" ]; then
+    return 0
+  fi
+
+  inspect_mount_snapshot "/"
+  if [ "$MOUNT_SNAP_STATE" = "unknown" ]; then
+    return 0
+  fi
+
+  if [[ "$cmdline" == *".snapshots"* ]]; then
+    if cmd_snap="$(extract_snapshot_id "$cmdline")"; then
+      :
+    else
+      rc=$?
+      [ "$rc" -ne 0 ] && return 0
+    fi
+  fi
+
+  if [ -n "$cmd_snap" ] && [ -n "$MOUNT_SNAP_ID" ] && [ "$cmd_snap" != "$MOUNT_SNAP_ID" ]; then
+    return 0
+  fi
+  if [ -n "$cmd_snap" ]; then
+    BOOTED_SNAP="$cmd_snap"
+    BOOT_STATE="snapshot"
+  elif [ -n "$MOUNT_SNAP_ID" ]; then
+    BOOTED_SNAP="$MOUNT_SNAP_ID"
+    BOOT_STATE="snapshot"
+  else
+    BOOT_STATE="normal"
+  fi
+}
+
+lookup_config_subvol() {
+  local target_cfg="$1"
+  local configs_csv="$2"
+  local header="" raw_cfg="" raw_subvol="" c_name="" s_val=""
+  header="$(printf "%s\n" "$configs_csv" | head -n 1 | tr -d '\"[:space:]' | tr '[:upper:]' '[:lower:]')"
+  [[ "$header" == config,subvolume* ]] || return 1
+  while IFS=, read -r raw_cfg raw_subvol _; do
+    c_name="$(trim_csv_field "$raw_cfg")"
+    if [ "$c_name" = "$target_cfg" ]; then
+      s_val="$(trim_csv_field "${raw_subvol:-}")"
+      [ -n "$s_val" ] && [[ "$s_val" == /* ]] || return 1
+      while [ "$s_val" != "/" ] && [[ "$s_val" == */ ]]; do
+        s_val="${s_val%/}"
+      done
+      printf "%s" "$s_val"
+      return 0
+    fi
+  done < <(printf "%s\n" "$configs_csv" | tail -n +2)
+  return 1
+}
+
+list_configs_out=""
+list_configs_ok=0
+if list_configs_out="$(snapper --csvout list-configs 2>/dev/null)"; then
+  list_configs_ok=1
+fi
+
+detect_booted_snapshot
 
 for cfg in "$@"; do
   if [[ ! "$cfg" =~ ^[A-Za-z0-9._-]+$ ]]; then
     echo "Invalid Snapper config name: $cfg" >&2
     exit 2
   fi
-  subvol="$(snapper --csvout list-configs 2>/dev/null | awk -F, -v c="$cfg" 'NR>1 && $1==c {print $2; exit}')"
-  if out="$(snapper --csvout -c "$cfg" list --columns number,cleanup,userdata 2>/dev/null)"; then
+  if [ "$list_configs_ok" -ne 1 ]; then
+    echo "PLAN_CFG=${cfg}|error||unknown_subvol"
+    continue
+  fi
+  if ! subvol="$(lookup_config_subvol "$cfg" "$list_configs_out")"; then
+    echo "PLAN_CFG=${cfg}|error||unknown_subvol"
+    continue
+  fi
+  if [ "$subvol" = "/" ] && [ "$BOOT_STATE" = "unknown" ]; then
+    echo "PLAN_CFG=${cfg}|error|${subvol}|boot_state_unknown"
+    continue
+  fi
+  cfg_snap=""
+  if [ "$subvol" != "/" ]; then
+    inspect_mount_snapshot "$subvol"
+    if [ "$MOUNT_SNAP_STATE" = "unknown" ]; then
+      echo "PLAN_CFG=${cfg}|error|${subvol}|boot_state_unknown"
+      continue
+    fi
+    cfg_snap="$MOUNT_SNAP_ID"
+  fi
+  if out="$(snapper --csvout -c "$cfg" list --columns number,active,default,cleanup,userdata 2>/dev/null)"; then
+    header="$(printf "%s\n" "$out" | head -n 1 | tr -d '\"[:space:]' | tr '[:upper:]' '[:lower:]')"
+    if [ "$header" != "number,active,default,cleanup,userdata" ]; then
+      echo "PLAN_CFG=${cfg}|error|${subvol}|list_failed"
+      continue
+    fi
     auto_ids=()
     manual_count=0
-    booted_preserved=0
-    while IFS=, read -r raw_id raw_cleanup raw_userdata; do
-      id="${raw_id//\"/}"
-      id="${id//[[:space:]]/}"
+    protected_count=0
+    while IFS=, read -r raw_id raw_active raw_default raw_cleanup raw_userdata; do
+      id="$(trim_csv_field "$raw_id")"
       [[ "$id" =~ ^[0-9]+$ ]] && [ "$id" -gt 0 ] || continue
-      cleanup="${raw_cleanup//\"/}"
-      cleanup="${cleanup//[[:space:]]/}"
+      active="$(trim_csv_field "${raw_active:-}" | tr '[:upper:]' '[:lower:]')"
+      is_default="$(trim_csv_field "${raw_default:-}" | tr '[:upper:]' '[:lower:]')"
+      cleanup="$(trim_csv_field "${raw_cleanup:-}")"
       userdata="${raw_userdata:-}"
-      if [ "$subvol" = "/" ] && [ -n "$booted_snap" ] && [ "$id" = "$booted_snap" ]; then
-        booted_preserved=$((booted_preserved + 1))
+      if [ "$active" = "yes" ] || [ "$active" = "true" ] || [ "$active" = "1" ] ||
+         [ "$is_default" = "yes" ] || [ "$is_default" = "true" ] || [ "$is_default" = "1" ]; then
+        protected_count=$((protected_count + 1))
+        continue
+      fi
+      if [ "$subvol" = "/" ] && [ "$BOOT_STATE" = "snapshot" ] && [ "$id" = "$BOOTED_SNAP" ]; then
+        protected_count=$((protected_count + 1))
+        continue
+      fi
+      if [ -n "$cfg_snap" ] && [ "$id" = "$cfg_snap" ]; then
+        protected_count=$((protected_count + 1))
         continue
       fi
       if [ "$cleanup" != "number" ] && [ "$cleanup" != "timeline" ]; then
@@ -54,7 +226,7 @@ for cfg in "$@"; do
     count=${#auto_ids[@]}
     latest_auto=""
     del_csv=""
-    preserved=$((manual_count + booted_preserved))
+    preserved=$((manual_count + protected_count))
     if [ "$count" -ge 1 ]; then
       latest_auto="${auto_ids[$((count-1))]}"
       preserved=$((preserved + 1))

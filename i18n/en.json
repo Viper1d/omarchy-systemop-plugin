@@ -81,6 +81,9 @@
   "plan.entryDelete": "%1: prune %2 (preserve %3)",
   "plan.entryClean": "%1: nothing to prune (%2 preserved)",
   "plan.entryNeedsAuth": "%1: requires read-only admin preview before deletion can be confirmed",
+  "plan.entryErrorUnknownBoot": "%1: cannot verify active/booted snapshot — pruning blocked",
+  "plan.entryErrorUnknownSubvol": "%1: cannot verify Snapper subvolume — pruning blocked",
+  "plan.entryErrorGeneric": "%1: failed to inspect snapshots safely — pruning blocked",
   "plan.loadAdminPreview": "Load Preview (Admin)",
   "plan.cancel": "Cancel",
   "plan.confirm": "Confirm & Delete"

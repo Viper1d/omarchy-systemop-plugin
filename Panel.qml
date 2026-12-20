@@ -70,7 +70,7 @@ Panel {
 
   readonly property bool snapshotPlanNeedsPrivilege: {
     for (var i = 0; i < snapshotPlanEntries.length; i++) {
-      if (snapshotPlanEntries[i].mode !== "readable") return true
+      if (snapshotPlanEntries[i].mode === "requires_root") return true
     }
     return false
   }
@@ -78,7 +78,10 @@ Panel {
   readonly property bool snapshotPlanReady: {
     if (loadingSnapshotPlan || snapshotPlanSnapperMissing || selectedSnapperConfigs.length === 0) return false
     if (snapshotPlanEntries.length !== selectedSnapperConfigs.length) return false
-    return !snapshotPlanNeedsPrivilege
+    for (var i = 0; i < snapshotPlanEntries.length; i++) {
+      if (snapshotPlanEntries[i].mode !== "readable") return false
+    }
+    return true
   }
   property bool running: false
   property bool cancelled: false
@@ -88,6 +91,7 @@ Panel {
   property int phase: 0
   property var pendingRootIds: []
   property bool runPostUpdate: false
+  property bool sysUpdateSucceeded: false
   property string statusKey: "status.ready"
   property string activeTaskTitle: ""
   property string logText: ""
@@ -237,13 +241,17 @@ Panel {
         var msg = parts.length > 3 ? parts.slice(3).join(":") : ""
         if (action === "START") {
           waitingForAuth = false
+          if (id === "sys_update") sysUpdateSucceeded = false
           setTaskState(id, "running", strings.t("status.runningTask"))
           activeTaskTitle = taskTitle(id)
         } else if (action === "DONE") {
+          if (id === "sys_update") sysUpdateSucceeded = true
           setTaskState(id, "done", msg !== "" ? msg : strings.t("status.completed"))
         } else if (action === "WARN") {
+          if (id === "sys_update" && phase !== 3) sysUpdateSucceeded = false
           setTaskState(id, "warning", msg !== "" ? msg : strings.t("status.completedWarn"))
         } else if (action === "ERROR") {
+          if (id === "sys_update") sysUpdateSucceeded = false
           setTaskState(id, "error", msg !== "" ? msg : strings.t("status.failed"))
         }
       }
@@ -320,6 +328,7 @@ Panel {
     waitingForAuth = false
     rebootRecommended = false
     runPostUpdate = false
+    sysUpdateSucceeded = false
     phase = 0
     activeTaskTitle = ""
     logText = ""
@@ -520,10 +529,31 @@ Panel {
         root.finishMaintenance(false, "status.authCancelled")
         return
       }
+      if (root.phase === 2 && exitCode !== 0) {
+        for (var j = 0; j < root.pendingRootIds.length; j++) {
+          var rid = root.pendingRootIds[j]
+          for (var k = 0; k < root.tasks.length; k++) {
+            if (root.tasks[k].id === rid && (root.tasks[k].status === "idle" || root.tasks[k].status === "running")) {
+              root.setTaskState(rid, "error", strings.t("status.failed"))
+            }
+          }
+        }
+        root.finishMaintenance(false, "")
+        return
+      }
       if (root.phase === 1 && root.pendingRootIds.length > 0) {
         root.runRootPhase()
       } else if (root.phase === 2 && root.runPostUpdate) {
-        root.runPostUpdatePhase()
+        if (root.sysUpdateSucceeded) {
+          root.runPostUpdatePhase()
+        } else {
+          for (var m = 0; m < root.tasks.length; m++) {
+            if (root.tasks[m].id === "sys_update" && (root.tasks[m].status === "idle" || root.tasks[m].status === "running")) {
+              root.setTaskState("sys_update", "error", strings.t("status.failed"))
+            }
+          }
+          root.finishMaintenance(false, "")
+        }
       } else {
         root.finishMaintenance(false, "")
       }
@@ -1186,9 +1216,14 @@ Panel {
                     }
                     return strings.t("plan.entryClean").arg(label).arg(String(modelData.preserveCount))
                   }
+                  if (modelData.mode === "error") {
+                    if (modelData.errorReason === "boot_state_unknown") return strings.t("plan.entryErrorUnknownBoot").arg(label)
+                    if (modelData.errorReason === "unknown_subvol") return strings.t("plan.entryErrorUnknownSubvol").arg(label)
+                    return strings.t("plan.entryErrorGeneric").arg(label)
+                  }
                   return strings.t("plan.entryNeedsAuth").arg(label)
                 }
-                color: Commons.Color.popups.text
+                color: modelData.mode === "error" ? Commons.Color.urgent : Commons.Color.popups.text
                 font.family: Style.font.family
                 font.pixelSize: Style.font.caption
               }

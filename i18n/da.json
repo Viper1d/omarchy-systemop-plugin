@@ -81,6 +81,9 @@
   "plan.entryDelete": "%1: slet %2 (bevarer %3)",
   "plan.entryClean": "%1: intet at slette (%2 bevares)",
   "plan.entryNeedsAuth": "%1: kræver skrivebeskyttet administratorforhåndsvisning før sletning kan bekræftes",
+  "plan.entryErrorUnknownBoot": "%1: kan ikke verificere aktivt/opstartet snapshot — oprydning blokeret",
+  "plan.entryErrorUnknownSubvol": "%1: kan ikke verificere Snapper-subvolume — oprydning blokeret",
+  "plan.entryErrorGeneric": "%1: kunne ikke inspicere snapshots sikkert — oprydning blokeret",
   "plan.loadAdminPreview": "Indlæs forhåndsvisning (Admin)",
   "plan.cancel": "Annuller",
   "plan.confirm": "Bekræft og slet"

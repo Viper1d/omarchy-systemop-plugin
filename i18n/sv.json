@@ -81,6 +81,9 @@
   "plan.entryDelete": "%1: rensa %2 (behåller %3)",
   "plan.entryClean": "%1: inget att rensa (%2 behålls)",
   "plan.entryNeedsAuth": "%1: kräver skrivskyddad administratörsförhandsgranskning innan borttagning kan bekräftas",
+  "plan.entryErrorUnknownBoot": "%1: kan inte verifiera aktiv/startad snapshot — rensning blockerad",
+  "plan.entryErrorUnknownSubvol": "%1: kan inte verifiera Snapper-subvolym — rensning blockerad",
+  "plan.entryErrorGeneric": "%1: kunde inte kontrollera snapshots säkert — rensning blockerad",
   "plan.loadAdminPreview": "Läs in förhandsgranskning (Admin)",
   "plan.cancel": "Avbryt",
   "plan.confirm": "Bekräfta och radera"
