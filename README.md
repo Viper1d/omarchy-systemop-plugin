@@ -47,9 +47,10 @@ If you installed the [SystemOP Arch package](https://github.com/Viper1d/systemop
 
 ```sh
 omarchy plugin update viper1d.systemop
+~/.config/omarchy/plugins/viper1d.systemop/bin/install-helpers
 ```
 
-If a release updates the privileged helpers, re-run `~/.config/omarchy/plugins/viper1d.systemop/bin/install-helpers`.
+SystemOP verifies the installed helper API version (`SYSTEMOP_HELPER_API=2`) before running privileged operations and refuses to execute older or incompatible helpers. Always re-run `bin/install-helpers` (or update the `systemop` package) when a release bumps the helper API version.
 
 ### Uninstall
 
@@ -81,6 +82,10 @@ omarchy-shell viper1d.systemop refresh
 
 ## Latest Changes & Updates
 
+- **v1.0.2 — Helper API Compatibility & Fail-Closed Config/Mount Checks:**
+  - Added strict helper API version verification (`SYSTEMOP_HELPER_API=2` and `--api-version`) in `Model.js` and `Panel.qml` so outdated or incompatible root helpers under `/usr/lib/systemop/` are rejected instead of executed after a plugin update.
+  - Distinguished genuinely absent `root` Snapper configs from missing/invalid `root` subvolume rows in `systemop-maintenance` so `--sys-update` aborts instead of upgrading without a rollback snapshot.
+  - Required `findmnt -n -o OPTIONS --target ...` to succeed and return non-empty output in `inspect_mount_snapshot`, failing closed on incomplete mount evidence.
 - **v1.0.1 — Fail-Closed Snapshot & Upgrade Safety:**
   - Refuses to prune snapshots when the booted/mounted snapshot state, subvolume mapping, or `snapper list` CSV header cannot be verified, and preserves `active`/`default` snapshots alongside booted, manual, `important=yes`, and latest automatic snapshots across both preview and privileged recheck.
   - Aborts the package upgrade in `systemop-maintenance` (and exits non-zero) if inspecting Snapper configs or creating the configured `root` pre-update snapshot fails or returns an invalid ID.

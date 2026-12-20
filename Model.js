@@ -2,6 +2,7 @@
 
 var SNAPSHOT_PREVIEW_HELPER = "/usr/lib/systemop/systemop-snapshot-preview"
 var MAINTENANCE_HELPER = "/usr/lib/systemop/systemop-maintenance"
+var HELPER_API_VERSION = "2"
 
 function trustedHelperCheckSnippet() {
   return [
@@ -18,6 +19,16 @@ function trustedHelperCheckSnippet() {
     '  d_perm=$((8#$(stat -c \'%a\' "$dir" 2>/dev/null || echo 777)))',
     '  f_perm=$((8#$(stat -c \'%a\' "$p" 2>/dev/null || echo 777)))',
     '  [ $((d_perm & 022)) -eq 0 ] && [ $((f_perm & 022)) -eq 0 ] || return 1',
+    '  return 0',
+    '}',
+    'is_compatible_helper() {',
+    '  local p="$1"',
+    '  local expected="$2"',
+    '  is_trusted_helper "$p" || return 1',
+    '  [ -r "$p" ] || return 1',
+    '  local ver',
+    '  ver="$(awk \'NR<=20 && /^# SYSTEMOP_HELPER_API=[0-9]+$/ { sub(/^# SYSTEMOP_HELPER_API=/, ""); print; exit }\' "$p" 2>/dev/null || true)"',
+    '  [ -n "$ver" ] && [ "$ver" = "$expected" ] || return 1',
     '  return 0',
     '}'
   ].join("\n")
@@ -255,7 +266,7 @@ function snapshotSafetyHelpersSnippet() {
     '  MOUNT_SNAP_ID=""',
     '  command -v findmnt >/dev/null 2>&1 || return 0',
     '  if ! fsroot="$(findmnt -n -o FSROOT --target "$target" 2>/dev/null)" || [ -z "$fsroot" ]; then return 0; fi',
-    '  mnt_opts="$(findmnt -n -o OPTIONS --target "$target" 2>/dev/null || true)"',
+    '  if ! mnt_opts="$(findmnt -n -o OPTIONS --target "$target" 2>/dev/null)" || [ -z "$mnt_opts" ]; then return 0; fi',
     '  if [[ "$fsroot" == *".snapshots"* ]]; then',
     '    if fs_snap="$(extract_snapshot_id "$fsroot")"; then :; else rc=$?; [ "$rc" -ne 0 ] && return 0; fi',
     '  fi',
@@ -288,12 +299,16 @@ function snapshotSafetyHelpersSnippet() {
     '  local configs_csv="$2"',
     '  local header="" raw_cfg="" raw_subvol="" c_name="" s_val=""',
     '  header="$(printf "%s\\n" "$configs_csv" | head -n 1 | tr -d \'\\"[:space:]\' | tr \'[:upper:]\' \'[:lower:]\')"',
-    '  [[ "$header" == config,subvolume* ]] || return 1',
+    '  [[ "$header" == config,subvolume* ]] || return 2',
     '  while IFS=, read -r raw_cfg raw_subvol _; do',
     '    c_name="$(trim_csv_field "$raw_cfg")"',
+    '    if [ -z "$c_name" ]; then',
+    '      [ -n "$(trim_csv_field "${raw_subvol:-}")" ] && return 2',
+    '      continue',
+    '    fi',
     '    if [ "$c_name" = "$target_cfg" ]; then',
     '      s_val="$(trim_csv_field "${raw_subvol:-}")"',
-    '      [ -n "$s_val" ] && [[ "$s_val" == /* ]] || return 1',
+    '      [ -n "$s_val" ] && [[ "$s_val" == /* ]] || return 2',
     '      while [ "$s_val" != "/" ] && [[ "$s_val" == */ ]]; do s_val="${s_val%/}"; done',
     '      printf "%s" "$s_val"',
     '      return 0',
@@ -417,7 +432,11 @@ function buildPrivilegedSnapshotPlanCommand(selectedConfigs, reasonText) {
     trustedHelperCheckSnippet(),
     'SELECTED_CONFIGS=(' + quoted + ')',
     'if [ "${#SELECTED_CONFIGS[@]}" -eq 0 ]; then exit 0; fi',
-    'if is_trusted_helper "' + SNAPSHOT_PREVIEW_HELPER + '"; then',
+    'if [ -e "' + SNAPSHOT_PREVIEW_HELPER + '" ] || [ -L "' + SNAPSHOT_PREVIEW_HELPER + '" ]; then',
+    '  if ! is_compatible_helper "' + SNAPSHOT_PREVIEW_HELPER + '" "' + HELPER_API_VERSION + '"; then',
+    '    echo "PLAN_ERROR=helper_outdated"',
+    '    exit 0',
+    '  fi',
     '  if command -v omarchy-shell >/dev/null 2>&1; then',
     '    omarchy-shell -q omarchy.polkit expect "' + SNAPSHOT_PREVIEW_HELPER + ' ${SELECTED_CONFIGS[*]}" \'' + safeReason + '\' >/dev/null 2>&1 || true',
     '  fi',
@@ -605,10 +624,12 @@ function buildRootMaintenanceCommand(taskIds, options, reasonText) {
   var safeReason = sanitizePlainText(reasonText || "SystemOP needs administrator access to run system maintenance")
     .replace(/'/g, "")
   var missingLines = []
+  var outdatedLines = []
   for (var i = 0; i < taskIds.length; i++) {
     var tid = String(taskIds[i] || "")
     if (/^[a-z_]+$/.test(tid)) {
       missingLines.push('  echo "@@STEP:' + tid + ':ERROR:Trusted root helper not installed (run bin/install-helpers or install systemop)"')
+      outdatedLines.push('  echo "@@STEP:' + tid + ':ERROR:Outdated root helper (re-run bin/install-helpers or update systemop)"')
     }
   }
   return [
@@ -617,6 +638,11 @@ function buildRootMaintenanceCommand(taskIds, options, reasonText) {
     'if ! is_trusted_helper "' + MAINTENANCE_HELPER + '"; then',
     '  echo "Trusted root-owned helper missing or untrusted: ' + MAINTENANCE_HELPER + '"',
     missingLines.join("\n"),
+    '  exit 1',
+    'fi',
+    'if ! is_compatible_helper "' + MAINTENANCE_HELPER + '" "' + HELPER_API_VERSION + '"; then',
+    '  echo "Outdated or incompatible root helper (expected API ' + HELPER_API_VERSION + '): ' + MAINTENANCE_HELPER + '"',
+    outdatedLines.join("\n"),
     '  exit 1',
     'fi',
     'ARGS=(' + quotedArgs + ')',

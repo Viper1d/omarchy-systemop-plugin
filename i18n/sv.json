@@ -78,6 +78,7 @@
   "plan.previewAuthCancelled": "Autentisering för förhandsgranskning avbröts. Förhandsgranskning krävs före borttagning.",
   "plan.noConfigs": "Välj minst en Snapper-konfiguration ovan innan du fortsätter.",
   "plan.snapperMissing": "Snapper är inte installerat på detta system.",
+  "plan.helperOutdated": "Installerad administratörshjälpare är föråldrad eller inkompatibel. Kör bin/install-helpers igen eller uppdatera paketet systemop.",
   "plan.entryDelete": "%1: rensa %2 (behåller %3)",
   "plan.entryClean": "%1: inget att rensa (%2 behålls)",
   "plan.entryNeedsAuth": "%1: kräver skrivskyddad administratörsförhandsgranskning innan borttagning kan bekräftas",

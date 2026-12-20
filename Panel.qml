@@ -62,6 +62,7 @@ Panel {
   property bool loadingSnapshotPlan: false
   property var snapshotPlanEntries: []
   property bool snapshotPlanSnapperMissing: false
+  property bool snapshotPlanHelperOutdated: false
   property bool snapshotPlanPrivilegedRun: false
   property bool snapshotPlanAuthCancelled: false
   property bool snapshotPlanChangedNotice: false
@@ -76,7 +77,7 @@ Panel {
   }
 
   readonly property bool snapshotPlanReady: {
-    if (loadingSnapshotPlan || snapshotPlanSnapperMissing || selectedSnapperConfigs.length === 0) return false
+    if (loadingSnapshotPlan || snapshotPlanSnapperMissing || snapshotPlanHelperOutdated || selectedSnapperConfigs.length === 0) return false
     if (snapshotPlanEntries.length !== selectedSnapperConfigs.length) return false
     for (var i = 0; i < snapshotPlanEntries.length; i++) {
       if (snapshotPlanEntries[i].mode !== "readable") return false
@@ -264,6 +265,7 @@ Panel {
     confirmingSnapshots = true
     snapshotPlanEntries = []
     snapshotPlanSnapperMissing = false
+    snapshotPlanHelperOutdated = false
     snapshotPlanPrivilegedRun = false
     snapshotPlanAuthCancelled = false
     if (!keepChangedNotice) snapshotPlanChangedNotice = false
@@ -281,6 +283,7 @@ Panel {
     if (running || loadingSnapshotPlan || selectedSnapperConfigs.length === 0) return
     snapshotPlanEntries = []
     snapshotPlanSnapperMissing = false
+    snapshotPlanHelperOutdated = false
     snapshotPlanAuthCancelled = false
     snapshotPlanPrivilegedRun = true
     waitingForAuth = true
@@ -294,6 +297,8 @@ Panel {
   function cancelSnapshotPlan() {
     confirmingSnapshots = false
     loadingSnapshotPlan = false
+    snapshotPlanSnapperMissing = false
+    snapshotPlanHelperOutdated = false
     snapshotPlanPrivilegedRun = false
     snapshotPlanAuthCancelled = false
     snapshotPlanChangedNotice = false
@@ -488,6 +493,10 @@ Panel {
         var trimmed = String(line || "").trim()
         if (trimmed === "PLAN_ERROR=snapper_missing") {
           root.snapshotPlanSnapperMissing = true
+          return
+        }
+        if (trimmed === "PLAN_ERROR=helper_outdated") {
+          root.snapshotPlanHelperOutdated = true
           return
         }
         var entry = Model.parseSnapshotPlanLine(trimmed)
@@ -1200,6 +1209,16 @@ Panel {
               font.pixelSize: Style.font.caption
             }
 
+            PlainText {
+              visible: !root.loadingSnapshotPlan && root.snapshotPlanHelperOutdated
+              width: parent.width
+              wrapMode: Text.WordWrap
+              text: strings.t("plan.helperOutdated")
+              color: Commons.Color.urgent
+              font.family: Style.font.family
+              font.pixelSize: Style.font.caption
+            }
+
             Repeater {
               model: root.snapshotPlanEntries
 
@@ -1240,7 +1259,7 @@ Panel {
               }
 
               Button {
-                visible: !root.loadingSnapshotPlan && (root.snapshotPlanNeedsPrivilege || root.snapshotPlanAuthCancelled) && root.selectedSnapperConfigs.length > 0 && !root.snapshotPlanSnapperMissing
+                visible: !root.loadingSnapshotPlan && (root.snapshotPlanNeedsPrivilege || root.snapshotPlanAuthCancelled) && root.selectedSnapperConfigs.length > 0 && !root.snapshotPlanSnapperMissing && !root.snapshotPlanHelperOutdated
                 text: strings.t("plan.loadAdminPreview")
                 bordered: true
                 selected: true

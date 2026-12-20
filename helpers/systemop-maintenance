@@ -2,7 +2,13 @@
 # SystemOP trusted privileged maintenance helper.
 # Must be installed root-owned (0755) at /usr/lib/systemop/systemop-maintenance.
 # Accepts ONLY validated task flags and approved snapshot plan data arguments.
+# SYSTEMOP_HELPER_API=2
 set -u
+
+if [ "${1:-}" = "--api-version" ] && [ "$#" -eq 1 ]; then
+  echo "2"
+  exit 0
+fi
 
 run_sys_update=0
 run_pkg_journal=0
@@ -50,7 +56,9 @@ inspect_mount_snapshot() {
   if ! fsroot="$(findmnt -n -o FSROOT --target "$target" 2>/dev/null)" || [ -z "$fsroot" ]; then
     return 0
   fi
-  mnt_opts="$(findmnt -n -o OPTIONS --target "$target" 2>/dev/null || true)"
+  if ! mnt_opts="$(findmnt -n -o OPTIONS --target "$target" 2>/dev/null)" || [ -z "$mnt_opts" ]; then
+    return 0
+  fi
 
   if [[ "$fsroot" == *".snapshots"* ]]; then
     if fs_snap="$(extract_snapshot_id "$fsroot")"; then
@@ -127,12 +135,16 @@ lookup_config_subvol() {
   local configs_csv="$2"
   local header="" raw_cfg="" raw_subvol="" c_name="" s_val=""
   header="$(printf "%s\n" "$configs_csv" | head -n 1 | tr -d '\"[:space:]' | tr '[:upper:]' '[:lower:]')"
-  [[ "$header" == config,subvolume* ]] || return 1
+  [[ "$header" == config,subvolume* ]] || return 2
   while IFS=, read -r raw_cfg raw_subvol _; do
     c_name="$(trim_csv_field "$raw_cfg")"
+    if [ -z "$c_name" ]; then
+      [ -n "$(trim_csv_field "${raw_subvol:-}")" ] && return 2
+      continue
+    fi
     if [ "$c_name" = "$target_cfg" ]; then
       s_val="$(trim_csv_field "${raw_subvol:-}")"
-      [ -n "$s_val" ] && [[ "$s_val" == /* ]] || return 1
+      [ -n "$s_val" ] && [[ "$s_val" == /* ]] || return 2
       while [ "$s_val" != "/" ] && [[ "$s_val" == */ ]]; do
         s_val="${s_val%/}"
       done
@@ -191,20 +203,31 @@ if [ "$run_sys_update" -eq 1 ]; then
       if [[ "$sys_header" != config,subvolume* ]]; then
         echo "Unexpected output from snapper list-configs"
         pre_snap_ok=0
-      elif lookup_config_subvol "root" "$sys_configs_out" >/dev/null; then
-        desc="$(/usr/share/omarchy/bin/omarchy-version 2>/dev/null || echo systemop)"
-        pre_snap_ok=0
-        new_snap=""
-        if new_snap="$(snapper -c root create -c number -d "$desc" -p)"; then
-          snap_id="$(printf "%s\n" "$new_snap" | tail -n 1 | tr -d '[:space:]')"
-          if [[ "$snap_id" =~ ^[0-9]+$ ]] && [ "$snap_id" -gt 0 ]; then
-            echo "Created pre-update snapshot #$snap_id ($desc)"
-            pre_snap_ok=1
-          else
-            echo "Snapper returned an invalid pre-update snapshot ID: $new_snap"
-          fi
+      else
+        root_cfg_rc=0
+        if lookup_config_subvol "root" "$sys_configs_out" >/dev/null; then
+          root_cfg_rc=0
         else
-          echo "Failed to create pre-update Snapper snapshot"
+          root_cfg_rc=$?
+        fi
+        if [ "$root_cfg_rc" -eq 0 ]; then
+          desc="$(/usr/share/omarchy/bin/omarchy-version 2>/dev/null || echo systemop)"
+          pre_snap_ok=0
+          new_snap=""
+          if new_snap="$(snapper -c root create -c number -d "$desc" -p)"; then
+            snap_id="$(printf "%s\n" "$new_snap" | tail -n 1 | tr -d '[:space:]')"
+            if [[ "$snap_id" =~ ^[0-9]+$ ]] && [ "$snap_id" -gt 0 ]; then
+              echo "Created pre-update snapshot #$snap_id ($desc)"
+              pre_snap_ok=1
+            else
+              echo "Snapper returned an invalid pre-update snapshot ID: $new_snap"
+            fi
+          else
+            echo "Failed to create pre-update Snapper snapshot"
+          fi
+        elif [ "$root_cfg_rc" -ne 1 ]; then
+          echo "Invalid or incomplete Snapper configuration entry for root"
+          pre_snap_ok=0
         fi
       fi
     fi

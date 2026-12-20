@@ -78,6 +78,7 @@
   "plan.previewAuthCancelled": "Read-only preview authentication was cancelled. Preview is required before deletion.",
   "plan.noConfigs": "Select at least one Snapper configuration above before continuing.",
   "plan.snapperMissing": "Snapper is not installed on this system.",
+  "plan.helperOutdated": "Installed privileged helper is outdated or incompatible. Re-run bin/install-helpers or update the systemop package.",
   "plan.entryDelete": "%1: prune %2 (preserve %3)",
   "plan.entryClean": "%1: nothing to prune (%2 preserved)",
   "plan.entryNeedsAuth": "%1: requires read-only admin preview before deletion can be confirmed",
