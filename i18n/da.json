@@ -77,7 +77,7 @@
   "plan.changedNotice": "Snapshot-listen ændrede sig før sletning. Ingen snapshots blev slettet — gennemgå og bekræft den opdaterede plan.",
   "plan.previewAuthCancelled": "Godkendelse til forhåndsvisning blev annulleret. Forhåndsvisning er påkrævet før sletning.",
   "plan.noConfigs": "Vælg mindst én Snapper-konfiguration ovenfor før du fortsætter.",
-  "plan.snapperMissing": "Snapper er ikke installeret på detta system.",
+  "plan.snapperMissing": "Snapper er ikke installeret på dette system.",
   "plan.helperOutdated": "Den installerede administratorhjælper er forældet eller inkompatibel. Kør bin/install-helpers igen eller opdater pakken systemop.",
   "plan.entryDelete": "%1: slet %2 (bevarer %3)",
   "plan.entryClean": "%1: intet at slette (%2 bevares)",
