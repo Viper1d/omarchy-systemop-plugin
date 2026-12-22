@@ -1,0 +1,137 @@
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install shell lint tools
+        run: |
+          pkgs=""
+          for p in shellcheck shfmt jq; do
+            dpkg -s "$p" >/dev/null 2>&1 || pkgs="$pkgs $p"
+          done
+          if [ -n "$pkgs" ]; then
+            sudo env DEBIAN_FRONTEND=noninteractive apt-get update -qq
+            sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends $pkgs
+          fi
+
+      - name: Shell syntax, shellcheck, and shfmt
+        run: |
+          sh -n bin/install-helpers
+          bash -n helpers/systemop-maintenance helpers/systemop-snapshot-preview
+          shellcheck bin/install-helpers helpers/systemop-maintenance helpers/systemop-snapshot-preview
+          shfmt -d -i 2 -ci bin/install-helpers helpers/systemop-maintenance helpers/systemop-snapshot-preview
+
+      - name: JSON validity and i18n parity
+        run: |
+          python3 - <<'PY'
+          import json
+          import pathlib
+          import re
+          import sys
+
+          def load_no_dupes(path):
+              def hook(pairs):
+                  seen = {}
+                  for k, v in pairs:
+                      if k in seen:
+                          raise ValueError(f"{path}: duplicate key {k!r}")
+                      seen[k] = v
+                  return seen
+              return json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=hook)
+
+          def placeholders(text):
+              return sorted(set(re.findall(r"%\d+", text)))
+
+          manifest = load_no_dupes(pathlib.Path("manifest.json"))
+          assert manifest.get("id"), "manifest.json missing id"
+          assert manifest.get("version"), "manifest.json missing version"
+
+          en = load_no_dupes(pathlib.Path("i18n/en.json"))
+          errors = []
+          for p in sorted(pathlib.Path("i18n").glob("*.json")):
+              data = load_no_dupes(p)
+              missing = sorted(set(en) - set(data))
+              extra = sorted(set(data) - set(en))
+              if missing:
+                  errors.append(f"{p}: missing keys {missing}")
+              if extra:
+                  errors.append(f"{p}: extra keys {extra}")
+              for k in set(en) & set(data):
+                  ev, dv = en[k], data[k]
+                  if type(ev) is not type(dv):
+                      errors.append(f"{p}:{k}: type mismatch {type(dv).__name__} != {type(ev).__name__}")
+                  elif isinstance(ev, str):
+                      if not dv.strip():
+                          errors.append(f"{p}:{k}: empty string")
+                      if placeholders(ev) != placeholders(dv):
+                          errors.append(f"{p}:{k}: placeholder mismatch {placeholders(dv)} != {placeholders(ev)}")
+                  elif isinstance(ev, dict):
+                      if set(ev) != set(dv):
+                          errors.append(f"{p}:{k}: plural subkey mismatch {sorted(dv)} != {sorted(ev)}")
+                      for sk in set(ev) & set(dv):
+                          if not isinstance(dv[sk], str) or not dv[sk].strip():
+                              errors.append(f"{p}:{k}.{sk}: empty or non-string plural value")
+                          elif placeholders(ev[sk]) != placeholders(dv[sk]):
+                              errors.append(f"{p}:{k}.{sk}: placeholder mismatch {placeholders(dv[sk])} != {placeholders(ev[sk])}")
+          if errors:
+              print("\n".join(errors), file=sys.stderr)
+              sys.exit(1)
+          print(f"Validated manifest.json ({manifest['version']}) and {len(list(pathlib.Path('i18n').glob('*.json')))} i18n files ({len(en)} keys each).")
+          PY
+
+      - name: Validate Model.js syntax, generated scripts, and helper API version
+        run: |
+          node - <<'JS'
+          const fs = require("fs");
+          const vm = require("vm");
+          const { execFileSync } = require("child_process");
+
+          const raw = fs.readFileSync("Model.js", "utf8");
+          const src = raw.replace(/^\.pragma\s+library\s*\r?\n/, "");
+          const ctx = vm.createContext({});
+          vm.runInContext(src, ctx, { filename: "Model.js" });
+
+          const api = String(ctx.HELPER_API_VERSION);
+          for (const helper of ["helpers/systemop-maintenance", "helpers/systemop-snapshot-preview"]) {
+            const text = fs.readFileSync(helper, "utf8");
+            if (!new RegExp(`^#\\s*SYSTEMOP_HELPER_API=${api}$`, "m").test(text)) {
+              throw new Error(`${helper}: missing or mismatched # SYSTEMOP_HELPER_API=${api} header`);
+            }
+            const reported = execFileSync(helper, ["--api-version"], { encoding: "utf8" }).trim();
+            if (reported !== api) {
+              throw new Error(`${helper} --api-version returned ${reported}, expected ${api}`);
+            }
+          }
+
+          const snippets = {
+            trustedHelperCheckSnippet: ctx.trustedHelperCheckSnippet(),
+            snapshotSafetyHelpersSnippet: ctx.snapshotSafetyHelpersSnippet(),
+            buildStatsScript: ctx.buildStatsScript(),
+            buildSnapshotPlanScript: ctx.buildSnapshotPlanScript(["root"]),
+            buildPrivilegedSnapshotPlanCommand: ctx.buildPrivilegedSnapshotPlanCommand(["root"], "CI test"),
+            buildUserScript: ctx.buildUserScript(["user_cache", "mise_update"]),
+            buildRootMaintenanceCommand: ctx.buildRootMaintenanceCommand(
+              ["sys_update", "pkg_journal", "snapshots", "trim_health"],
+              { approvedSnapshotPlan: [{ config: "root", deleteIds: ["1", "2"] }] },
+              "CI test"
+            ),
+            buildPostUpdateScript: ctx.buildPostUpdateScript(),
+          };
+          for (const [name, script] of Object.entries(snippets)) {
+            execFileSync("bash", ["-n"], { input: script, stdio: ["pipe", "inherit", "inherit"] });
+            console.log(`bash -n OK: ${name}`);
+          }
+          console.log(`HELPER_API_VERSION=${api} consistent across Model.js and both helpers.`);
+          JS

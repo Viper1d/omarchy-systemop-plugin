@@ -352,7 +352,7 @@ if [ "$run_snapshots" -eq 1 ]; then
           cleanup="$(trim_csv_field "${raw_cleanup:-}")"
           userdata="${raw_userdata:-}"
           if [ "$active" = "yes" ] || [ "$active" = "true" ] || [ "$active" = "1" ] ||
-             [ "$is_default" = "yes" ] || [ "$is_default" = "true" ] || [ "$is_default" = "1" ]; then
+            [ "$is_default" = "yes" ] || [ "$is_default" = "true" ] || [ "$is_default" = "1" ]; then
             cfg_preserved=$((cfg_preserved + 1))
             continue
           fi
@@ -384,7 +384,10 @@ if [ "$run_snapshots" -eq 1 ]; then
           cfg_preserved=$((cfg_preserved + 1))
         fi
         if [ "$count" -gt 1 ]; then
-          current_csv="$(IFS=,; echo "${auto_ids[*]:0:$((count-1))}")"
+          current_csv="$(
+            IFS=,
+            echo "${auto_ids[*]:0:$((count - 1))}"
+          )"
         fi
         preserved_total=$((preserved_total + cfg_preserved))
         if [ "$current_csv" != "$approved_csv" ]; then
@@ -404,7 +407,7 @@ if [ "$run_snapshots" -eq 1 ]; then
           cfg="${spec%%:*}"
           approved_csv="${spec#*:}"
           [ -z "$approved_csv" ] && continue
-          IFS=, read -r -a to_delete <<< "$approved_csv"
+          IFS=, read -r -a to_delete <<<"$approved_csv"
           echo "Config $cfg: deleting approved snapshots ${to_delete[*]}"
           for id in "${to_delete[@]}"; do
             if snapper -c "$cfg" delete --sync "$id" 2>&1; then
@@ -466,7 +469,8 @@ if [ "$run_trim_health" -eq 1 ]; then
   if [ "${#warnings[@]}" -eq 0 ]; then
     echo "@@STEP:trim_health:DONE:TRIM, Btrfs, DB & services OK"
   else
-    IFS=', '; echo "@@STEP:trim_health:WARN:${warnings[*]}"
+    IFS=', '
+    echo "@@STEP:trim_health:WARN:${warnings[*]}"
   fi
 fi
 
