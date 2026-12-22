@@ -1,0 +1,3 @@
+{
+  "install": "pkgs=\"\"; for p in jq shellcheck shfmt qt6-declarative-dev-tools qml6-module-qtqml qml6-module-qtqml-models qml6-module-qtqml-workerscript qml6-module-qtquick; do dpkg -s \"$p\" >/dev/null 2>&1 || pkgs=\"$pkgs $p\"; done; if [ -n \"$pkgs\" ] && command -v apt-get >/dev/null 2>&1; then sudo env DEBIAN_FRONTEND=noninteractive apt-get update -qq && sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends $pkgs; fi; if [ -d /usr/lib/qt6/bin ]; then sed -i '/case \\$- in/,/esac/d' \"$HOME/.bashrc\" 2>/dev/null || true; touch \"$HOME/.bashrc\"; grep -qxF 'export PATH=\"/usr/lib/qt6/bin:$PATH\"' \"$HOME/.bashrc\" || echo 'export PATH=\"/usr/lib/qt6/bin:$PATH\"' >> \"$HOME/.bashrc\"; fi"
+}
