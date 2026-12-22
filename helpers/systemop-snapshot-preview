@@ -210,7 +210,7 @@ for cfg in "$@"; do
       cleanup="$(trim_csv_field "${raw_cleanup:-}")"
       userdata="${raw_userdata:-}"
       if [ "$active" = "yes" ] || [ "$active" = "true" ] || [ "$active" = "1" ] ||
-         [ "$is_default" = "yes" ] || [ "$is_default" = "true" ] || [ "$is_default" = "1" ]; then
+        [ "$is_default" = "yes" ] || [ "$is_default" = "true" ] || [ "$is_default" = "1" ]; then
         protected_count=$((protected_count + 1))
         continue
       fi
@@ -242,11 +242,14 @@ for cfg in "$@"; do
     del_csv=""
     preserved=$((manual_count + protected_count))
     if [ "$count" -ge 1 ]; then
-      latest_auto="${auto_ids[$((count-1))]}"
+      latest_auto="${auto_ids[$((count - 1))]}"
       preserved=$((preserved + 1))
     fi
     if [ "$count" -gt 1 ]; then
-      del_csv="$(IFS=,; echo "${auto_ids[*]:0:$((count-1))}")"
+      del_csv="$(
+        IFS=,
+        echo "${auto_ids[*]:0:$((count - 1))}"
+      )"
     fi
     echo "PLAN_CFG=${cfg}|readable|${del_csv}|${preserved}|${manual_count}|${latest_auto}|${subvol}"
   else
