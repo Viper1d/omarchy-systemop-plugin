@@ -344,7 +344,9 @@ if [ "$run_snapshots" -eq 1 ]; then
         cfg_preserved=0
         while IFS=, read -r raw_id raw_active raw_default raw_cleanup raw_userdata; do
           id="$(trim_csv_field "$raw_id")"
-          [[ "$id" =~ ^[0-9]+$ ]] && [ "$id" -gt 0 ] || continue
+          if ! [[ "$id" =~ ^[0-9]+$ ]] || [ "$id" -le 0 ]; then
+            continue
+          fi
           active="$(trim_csv_field "${raw_active:-}" | tr '[:upper:]' '[:lower:]')"
           is_default="$(trim_csv_field "${raw_default:-}" | tr '[:upper:]' '[:lower:]')"
           cleanup="$(trim_csv_field "${raw_cleanup:-}")"
