@@ -82,6 +82,10 @@ omarchy-shell viper1d.systemop refresh
 
 ## Latest Changes & Updates
 
+- **v1.0.4 — Pacman Conflict Fix & Actionable Upgrade Errors:**
+  - Removed the obsolete `pinta` -> `--needed dotnet-runtime-10.0` injection in `helpers/systemop-maintenance` that conflicted with `dotnet-runtime` (which provides and conflicts with `dotnet-runtime-10.0`) and caused `--noconfirm` upgrades to abort.
+  - Pinned `LC_ALL=C` on `pacman -Syu` (matching `omarchy-update-system-pkgs`) and surfaced clearer error hints on failure (`pacman package conflict — run omarchy update`, `pacman file conflict — run omarchy update`, `pacman database locked — see Log`, or `pacman upgrade failed — see Log`).
+  - Silenced shellcheck SC2329 on the `EXIT` trap helper in `helpers/systemop-maintenance`.
 - **v1.0.3 — Omarchy 4.6.3 / 4.7 RC Compatibility & Keyboard UX Fixes:**
   - Bumped trusted helper API to `SYSTEMOP_HELPER_API=3` and updated `helpers/systemop-maintenance` for full `systemd-boot` and dual-loader support (pre-update snapshot boot entry sync & verification via `omarchy-boot-sync`, plus managed backend sync after snapshot pruning).
   - Aligned system updates with Omarchy `4.6.3` and upcoming `4.7 RC`: acquires `omarchy-update-lock`, fails fast on `/var/lib/pacman/db.lck`, pauses/resumes `archlinux-keyring-wkd-sync.timer`, runs `omarchy-update-repo-priority`, refreshes keyrings fail-closed via `omarchy-update-keyring`, verifies the boot chain via `omarchy-update-boot` / `omarchy-boot-sync verify` before recommending reboot, filters repo-origin foreign packages + checks `omarchy-pkg-aur-accessible` for AUR updates, and checks `pacman -Qo` + deleted `Hyprland` executables for reboot detection.

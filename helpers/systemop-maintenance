@@ -388,12 +388,8 @@ if [ "$run_sys_update" -eq 1 ]; then
         if [ -d /run/systemd/system ] && [ ! -L /run/systemd/system ] && command -v systemd-run >/dev/null 2>&1; then
           scope=(systemd-run --scope --quiet --collect)
         fi
-        extra_pkgs=()
-        if pacman -Q pinta >/dev/null 2>&1; then
-          extra_pkgs=(--needed dotnet-runtime-10.0)
-        fi
         pacman_log="$(mktemp)"
-        env OMARCHY_UPDATE_PACMAN=1 "${scope[@]}" pacman -Syu --noconfirm --overwrite '/usr/share/omarchy/*' "${extra_pkgs[@]}" 2>&1 | tee "$pacman_log"
+        env LC_ALL=C OMARCHY_UPDATE_PACMAN=1 "${scope[@]}" pacman -Syu --noconfirm --overwrite '/usr/share/omarchy/*' 2>&1 | tee "$pacman_log"
         pacman_rc="${PIPESTATUS[0]}"
         if declare -F resume_keyring_wkd_sync >/dev/null 2>&1; then
           resume_keyring_wkd_sync 2>/dev/null || true
@@ -437,9 +433,19 @@ if [ "$run_sys_update" -eq 1 ]; then
             echo "@@STEP:sys_update:DONE:System up to date${orphan_note}"
           fi
         else
+          pacman_err="pacman upgrade failed — see Log"
+          if [ -f "$pacman_log" ]; then
+            if grep -Fq 'unresolvable package conflicts detected' "$pacman_log"; then
+              pacman_err="pacman package conflict — run omarchy update"
+            elif grep -Fq 'exists in filesystem' "$pacman_log"; then
+              pacman_err="pacman file conflict — run omarchy update"
+            elif grep -Eq '(could not|unable to) lock database' "$pacman_log"; then
+              pacman_err="pacman database locked — see Log"
+            fi
+          fi
           rm -f -- "$pacman_log" 2>/dev/null || true
           pacman_log=""
-          echo "@@STEP:sys_update:ERROR:pacman upgrade failed"
+          echo "@@STEP:sys_update:ERROR:${pacman_err}"
           exit_code=1
         fi
       fi
