@@ -18,6 +18,7 @@ APPROVED_ENTRIES=()
 exit_code=0
 pacman_log=""
 
+# shellcheck disable=SC2329
 cleanup_maintenance() {
   if [ -n "${pacman_log:-}" ]; then
     rm -f -- "$pacman_log" 2>/dev/null || true
