@@ -394,7 +394,12 @@ Panel {
     waitingForAuth = false
     activeTaskTitle = ""
     statusKey = "status.finalizing"
-    workerProc.command = ["/bin/bash", "-c", Model.buildPostUpdateScript()]
+    workerProc.command = [
+      "/bin/bash", "-c",
+      'if command -v omarchy-update-lock >/dev/null 2>&1 && ! omarchy-update-lock held 2>/dev/null; then exec omarchy-update-lock run /bin/bash -c "$1"; else exec /bin/bash -c "$1"; fi',
+      "_",
+      Model.buildPostUpdateScript()
+    ]
     workerProc.running = true
   }
 
@@ -583,6 +588,9 @@ Panel {
     PanelKeyCatcher {
       id: keyCatcher
       anchors.fill: parent
+      // PanelKeyCatcher emits both returnRequested and activateRequested on Return/Enter;
+      // track Return so Enter toggles the highlighted task without immediately running Space.
+      property bool returnHandled: false
       onCloseRequested: {
         if (root.confirmingSnapshots) root.cancelSnapshotPlan()
         else root.close()
@@ -591,25 +599,28 @@ Panel {
         if (dy !== 0) root.moveCursor(dy)
       }
       onReturnRequested: {
+        returnHandled = true
         if (root.confirmingSnapshots) root.confirmAndRunMaintenance()
         else if (root.cursorIndex >= 0) root.toggleTask(root.cursorIndex)
       }
       onActivateRequested: {
+        if (returnHandled) {
+          returnHandled = false
+          return
+        }
         if (root.confirmingSnapshots) root.confirmAndRunMaintenance()
         else if (root.running) root.cancelMaintenance()
         else root.startMaintenance()
       }
       onTextKey: function(t) {
         var k = String(t || "").toLowerCase()
-        if (k === " ") {
-          if (root.confirmingSnapshots) root.confirmAndRunMaintenance()
-          else if (root.running) root.cancelMaintenance()
-          else root.startMaintenance()
-        } else if (k === "r") {
+        if (k === "r") {
           root.refreshStats()
         } else if (k === "a") {
           root.toggleAllTasks()
-        } else if (k === "l") {
+        } else if (k === "o" || k === "l") {
+          // Lowercase "l" is reserved by PanelKeyCatcher for vim-right navigation;
+          // support both "O" (output) and Shift+L ("L") for toggling the live log.
           root.showLog = !root.showLog
         } else if (k >= "1" && k <= "6") {
           root.toggleTask(parseInt(k, 10) - 1)
@@ -653,7 +664,7 @@ Panel {
               width: parent.width
               elide: Text.ElideRight
               text: root.kernelVersion !== ""
-                ? root.omarchyVersion + " · Kernel " + root.kernelVersion
+                ? strings.t("header.versionKernel").arg(root.omarchyVersion).arg(root.kernelVersion)
                 : root.omarchyVersion
               color: root.subtleText
               font.family: Style.font.family
@@ -970,7 +981,7 @@ Panel {
                     anchors.centerIn: parent
                     visible: taskCard.modelData.enabled
                     text: "✓"
-                    color: Commons.Color.background
+                    color: Util.luminance(Commons.Color.accent) > 0.5 ? "#000000" : "#ffffff"
                     font.family: Style.font.family
                     font.pixelSize: Style.font.caption
                     font.bold: true
@@ -1231,9 +1242,9 @@ Panel {
                   if (modelData.mode === "readable") {
                     if (modelData.deleteIds.length > 0) {
                       var idList = modelData.deleteIds.map(function(id) { return "#" + id }).join(", ")
-                      return strings.t("plan.entryDelete").arg(label).arg(idList).arg(String(modelData.preserveCount))
+                      return strings.t("plan.entryDelete").arg(label).arg(idList).arg(Commons.I18n.formatNumber(modelData.preserveCount))
                     }
-                    return strings.t("plan.entryClean").arg(label).arg(String(modelData.preserveCount))
+                    return strings.t("plan.entryClean").arg(label).arg(Commons.I18n.formatNumber(modelData.preserveCount))
                   }
                   if (modelData.mode === "error") {
                     if (modelData.errorReason === "boot_state_unknown") return strings.t("plan.entryErrorUnknownBoot").arg(label)
@@ -1283,7 +1294,7 @@ Panel {
           width: parent.width
           height: Style.space(120)
           radius: Style.cornerRadius
-          color: Qt.alpha(Commons.Color.background, 0.7)
+          color: Qt.alpha(Commons.Color.popups.background, 0.7)
           border.width: 1
           border.color: Qt.alpha(Commons.Color.popups.text, 0.12)
           clip: true

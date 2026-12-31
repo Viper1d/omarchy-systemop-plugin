@@ -1,5 +1,6 @@
 {
   "title": "SystemOP",
+  "header.versionKernel": "%1 · Kerne %2",
   "tooltip.idle": "SystemOP — klik for vedligeholdelsespanelet",
   "tooltip.updates": {
     "one": "SystemOP — %1 afventende opdatering",
@@ -49,7 +50,7 @@
   "task.snapshots.desc": "Ryd ældre automatiske snapshots i valgte konfigurationer (bevarer manuelle, vigtige, opstartet & nyeste)",
   "task.trim_health.title": "SSD TRIM og systemsundhed",
   "task.trim_health.desc": "Kør SSD TRIM og kontroller Btrfs-enhedsstatus, pacman-database og systemd-tjenester",
-  "status.ready": "Space kør · 1–6 skift · R opdater · L log",
+  "status.ready": "Space kør · 1–6 skift · R opdater · O log",
   "status.scanning": "Scanner system...",
   "status.runningUser": "Kører brugervedligeholdelse...",
   "status.waitingAuth": "Venter på administratorgodkendelse...",

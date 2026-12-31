@@ -1,5 +1,6 @@
 {
   "title": "SystemOP",
+  "header.versionKernel": "%1 · Kernel %2",
   "tooltip.idle": "SystemOP — click for maintenance panel",
   "tooltip.updates": {
     "one": "SystemOP — %1 update pending",
@@ -49,7 +50,7 @@
   "task.snapshots.desc": "Prune older automatic snapshots in selected configs (preserves manual, important, booted & latest)",
   "task.trim_health.title": "SSD TRIM & System Health",
   "task.trim_health.desc": "Run SSD TRIM and verify Btrfs device stats, pacman database, and systemd units",
-  "status.ready": "Space to run · 1–6 toggle · R refresh · L log",
+  "status.ready": "Space to run · 1–6 toggle · R refresh · O log",
   "status.scanning": "Scanning system...",
   "status.runningUser": "Running user maintenance...",
   "status.waitingAuth": "Waiting for administrator authentication...",

@@ -1,5 +1,6 @@
 {
   "title": "SystemOP",
+  "header.versionKernel": "%1 · Kärna %2",
   "tooltip.idle": "SystemOP — klicka för underhållspanelen",
   "tooltip.updates": {
     "one": "SystemOP — %1 väntande uppdatering",
@@ -49,7 +50,7 @@
   "task.snapshots.desc": "Rensa äldre automatiska snapshots i valda konfigurationer (behåller manuella, viktiga, startad & senaste)",
   "task.trim_health.title": "SSD TRIM och systemhälsa",
   "task.trim_health.desc": "Kör SSD TRIM och verifiera Btrfs-enhetsstatus, pacman-databas och systemd-tjänster",
-  "status.ready": "Space kör · 1–6 växla · R uppdatera · L logg",
+  "status.ready": "Space kör · 1–6 växla · R uppdatera · O logg",
   "status.scanning": "Skannar systemet...",
   "status.runningUser": "Kör användarunderhåll...",
   "status.waitingAuth": "Väntar på administratörsautentisering...",

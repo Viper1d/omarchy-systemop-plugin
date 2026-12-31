@@ -2,7 +2,7 @@
 
 var SNAPSHOT_PREVIEW_HELPER = "/usr/lib/systemop/systemop-snapshot-preview"
 var MAINTENANCE_HELPER = "/usr/lib/systemop/systemop-maintenance"
-var HELPER_API_VERSION = "2"
+var HELPER_API_VERSION = "3"
 
 function trustedHelperCheckSnippet() {
   return [
@@ -226,7 +226,7 @@ function buildStatsScript() {
     '  echo "BOOT_USED=${b_used:-0}"',
     'fi',
     'if command -v snapper >/dev/null 2>&1; then',
-    '  snap_cfgs="$(snapper --csvout list-configs 2>/dev/null | awk -F, \'NR>1 && $1 ~ /^[A-Za-z0-9._-]+$/ {print $1 ":" $2}\' | paste -sd \';\' -)"',
+    '  snap_cfgs="$(snapper --csvout list-configs 2>/dev/null | awk -F, \'NR>1 {gsub(/"/, "", $1); gsub(/"/, "", $2); if ($1 ~ /^[A-Za-z0-9._-]+$/) print $1 ":" $2}\' | paste -sd \';\' -)"',
     '  echo "SNAPPER_CONFIGS=${snap_cfgs}"',
     'else',
     '  echo "SNAPPER_CONFIGS="',
@@ -632,7 +632,8 @@ function buildRootMaintenanceCommand(taskIds, options, reasonText) {
       outdatedLines.push('  echo "@@STEP:' + tid + ':ERROR:Outdated root helper (re-run bin/install-helpers or update systemop)"')
     }
   }
-  return [
+  var hasSysUpdate = taskIds.indexOf("sys_update") !== -1
+  var lines = [
     'set -u',
     trustedHelperCheckSnippet(),
     'if ! is_trusted_helper "' + MAINTENANCE_HELPER + '"; then',
@@ -646,27 +647,94 @@ function buildRootMaintenanceCommand(taskIds, options, reasonText) {
     '  exit 1',
     'fi',
     'ARGS=(' + quotedArgs + ')',
-    'if [ "${#ARGS[@]}" -eq 0 ]; then exit 0; fi',
+    'if [ "${#ARGS[@]}" -eq 0 ]; then exit 0; fi'
+  ]
+  if (hasSysUpdate) {
+    lines.push(
+      'if command -v omarchy-update-lock >/dev/null 2>&1 && ! omarchy-update-lock held 2>/dev/null; then',
+      '  if ! omarchy-update-lock run true >/dev/null 2>&1; then',
+      '    echo "Another Omarchy update is already running"',
+      '    echo "@@STEP:sys_update:ERROR:Another Omarchy update is already running"',
+      '    exit 1',
+      '  fi',
+      '  if command -v omarchy-shell >/dev/null 2>&1; then',
+      '    omarchy-shell -q omarchy.polkit expect "' + MAINTENANCE_HELPER + ' ${ARGS[*]}" \'' + safeReason + '\' >/dev/null 2>&1 || true',
+      '  fi',
+      '  exec omarchy-update-lock run pkexec "' + MAINTENANCE_HELPER + '" "${ARGS[@]}"',
+      'fi'
+    )
+  }
+  lines.push(
     'if command -v omarchy-shell >/dev/null 2>&1; then',
     '  omarchy-shell -q omarchy.polkit expect "' + MAINTENANCE_HELPER + ' ${ARGS[*]}" \'' + safeReason + '\' >/dev/null 2>&1 || true',
     'fi',
     'exec pkexec "' + MAINTENANCE_HELPER + '" "${ARGS[@]}"'
-  ].join("\n")
+  )
+  return lines.join("\n")
 }
 
 function buildPostUpdateScript() {
   return [
     'set -u',
     'unset GOROOT GOBIN',
+    'is_repo_origin() {',
+    '  local validated="$1" packager="$2"',
+    '  if [ "$validated" != "None" ]; then return 0; fi',
+    '  case "${packager,,}" in',
+    '    "omarchy "*|"omarchy<"*|*@omarchy.org\\>|"arch linux"*|*@archlinux.org\\>|*@archlinuxarm.org\\>) return 0 ;;',
+    '  esac',
+    '  return 1',
+    '}',
     'post_ok=1',
     'post_notes=()',
-    'if command -v yay >/dev/null 2>&1 && pacman -Qem >/dev/null 2>&1; then',
-    '  if yay -Qua >/dev/null 2>&1; then',
-    '    echo "Updating AUR packages..."',
-    '    if ! yay -Sua --noconfirm --cleanafter --sudo pkexec --ignore gcc14,gcc14-libs 2>&1; then',
-    '      echo "AUR upgrade failed"',
-    '      post_ok=0',
-    '      post_notes+=("AUR upgrade failed")',
+    'if command -v yay >/dev/null 2>&1; then',
+    '  foreign_info="$(COLUMNS=0 LC_ALL=C pacman -Qmi 2>/dev/null || true)"',
+    '  if [ -n "$foreign_info" ]; then',
+    '    pkg_name=""; pkg_packager=""; pkg_reason=""; pkg_validated=""',
+    '    eligible_explicit=(); skipped_repo=()',
+    '    record_foreign_pkg() {',
+    '      [ -n "$pkg_name" ] || return 0',
+    '      if is_repo_origin "$pkg_validated" "$pkg_packager"; then',
+    '        skipped_repo+=("$pkg_name")',
+    '      elif [ "$pkg_reason" = "Explicitly installed" ]; then',
+    '        eligible_explicit+=("$pkg_name")',
+    '      fi',
+    '      pkg_name=""; pkg_packager=""; pkg_reason=""; pkg_validated=""',
+    '    }',
+    '    while IFS= read -r line; do',
+    '      if [ -z "$line" ]; then',
+    '        record_foreign_pkg',
+    '      elif [[ "$line" =~ ^(Name|Packager|Install\\ Reason|Validated\\ By)[[:space:]]+:[[:space:]]*(.*)$ ]]; then',
+    '        case "${BASH_REMATCH[1]}" in',
+    '          Name) record_foreign_pkg; pkg_name="${BASH_REMATCH[2]}" ;;',
+    '          Packager) pkg_packager="${BASH_REMATCH[2]}" ;;',
+    '          "Install Reason") pkg_reason="${BASH_REMATCH[2]}" ;;',
+    '          "Validated By") pkg_validated="${BASH_REMATCH[2]}" ;;',
+    '        esac',
+    '      fi',
+    '    done <<< "$foreign_info"',
+    '    record_foreign_pkg',
+    '    if [ "${#eligible_explicit[@]}" -gt 0 ]; then',
+    '      skipped_list=""',
+    '      if [ "${#skipped_repo[@]}" -gt 0 ]; then',
+    '        skipped_list="$(IFS=,; printf "%s" "${skipped_repo[*]}")"',
+    '        echo "Skipping repo-origin foreign packages for AUR: ${skipped_repo[*]}"',
+    '      fi',
+    '      if ! command -v omarchy-pkg-aur-accessible >/dev/null 2>&1 || omarchy-pkg-aur-accessible 2>/dev/null; then',
+    '        ignore_pkgs="gcc14,gcc14-libs${skipped_list:+,$skipped_list}"',
+    '        if yay -Qua --ignore "$ignore_pkgs" >/dev/null 2>&1; then',
+    '          echo "Updating AUR packages..."',
+    '          if ! yay -Sua --noconfirm --cleanafter --sudo pkexec --ignore "$ignore_pkgs" 2>&1; then',
+    '            echo "AUR upgrade failed"',
+    '            post_ok=0',
+    '            post_notes+=("AUR upgrade failed")',
+    '          fi',
+    '        fi',
+    '      else',
+    '        echo "AUR is currently unavailable — skipping AUR updates"',
+    '        post_ok=0',
+    '        post_notes+=("AUR unavailable")',
+    '      fi',
     '    fi',
     '  fi',
     'fi',
@@ -688,7 +756,21 @@ function buildPostUpdateScript() {
     '  IFS=", "; echo "@@STEP:sys_update:WARN:System updated; ${post_notes[*]}"',
     'fi',
     'running_kernel="$(uname -r)"',
-    'if [ ! -f "/usr/lib/modules/$running_kernel/modules.builtin" ] || [ -f "$HOME/.local/state/omarchy/reboot-required" ]; then',
+    'reboot_needed=0',
+    'if [ ! -f "/usr/lib/modules/$running_kernel/modules.builtin" ] || ! pacman -Qo -- "/usr/lib/modules/$running_kernel/modules.builtin" >/dev/null 2>&1; then',
+    '  reboot_needed=1',
+    'elif [ -f "$HOME/.local/state/omarchy/reboot-required" ]; then',
+    '  reboot_needed=1',
+    'else',
+    '  while IFS= read -r hypr_pid; do',
+    '    [ -n "$hypr_pid" ] || continue',
+    '    if [[ "$(readlink "/proc/$hypr_pid/exe" 2>/dev/null || true)" == *"(deleted)"* ]]; then',
+    '      reboot_needed=1',
+    '      break',
+    '    fi',
+    '  done < <(pgrep -x Hyprland 2>/dev/null || true)',
+    'fi',
+    'if [ "$reboot_needed" -eq 1 ]; then',
     '  echo "@@REBOOT_REQUIRED"',
     'fi'
   ].join("\n")

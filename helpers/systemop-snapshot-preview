@@ -2,11 +2,11 @@
 # SystemOP trusted read-only Snapper preview helper.
 # Must be installed root-owned (0755) at /usr/lib/systemop/systemop-snapshot-preview.
 # Performs ONLY read-only Snapper inspection; never modifies or deletes snapshots.
-# SYSTEMOP_HELPER_API=2
+# SYSTEMOP_HELPER_API=3
 set -euo pipefail
 
 if [ "${1:-}" = "--api-version" ] && [ "$#" -eq 1 ]; then
-  echo "2"
+  echo "3"
   exit 0
 fi
 

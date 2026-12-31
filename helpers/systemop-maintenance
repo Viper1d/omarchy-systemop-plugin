@@ -2,11 +2,11 @@
 # SystemOP trusted privileged maintenance helper.
 # Must be installed root-owned (0755) at /usr/lib/systemop/systemop-maintenance.
 # Accepts ONLY validated task flags and approved snapshot plan data arguments.
-# SYSTEMOP_HELPER_API=2
+# SYSTEMOP_HELPER_API=3
 set -u
 
 if [ "${1:-}" = "--api-version" ] && [ "$#" -eq 1 ]; then
-  echo "2"
+  echo "3"
   exit 0
 fi
 
@@ -16,6 +16,75 @@ run_snapshots=0
 run_trim_health=0
 APPROVED_ENTRIES=()
 exit_code=0
+pacman_log=""
+
+cleanup_maintenance() {
+  if [ -n "${pacman_log:-}" ]; then
+    rm -f -- "$pacman_log" 2>/dev/null || true
+    pacman_log=""
+  fi
+  if declare -F resume_keyring_wkd_sync >/dev/null 2>&1; then
+    resume_keyring_wkd_sync 2>/dev/null || true
+  fi
+}
+trap cleanup_maintenance EXIT
+
+is_systemd_boot_managed() {
+  if command -v omarchy-boot-backend >/dev/null 2>&1; then
+    if omarchy-boot-backend --managed 2>/dev/null | grep -qx 'systemd-boot'; then
+      return 0
+    fi
+    if [ "$(omarchy-boot-backend 2>/dev/null || true)" = "systemd-boot" ]; then
+      return 0
+    fi
+  fi
+  return 1
+}
+
+sync_boot_entries() {
+  local rc=0
+  local managed=""
+  local saw_managed=0
+  local sync_systemd=0
+  local sync_limine=0
+
+  if command -v omarchy-boot-backend >/dev/null 2>&1; then
+    if managed="$(omarchy-boot-backend --managed 2>/dev/null)"; then
+      while IFS= read -r b; do
+        [ -n "$b" ] || continue
+        saw_managed=1
+        case "$b" in
+          systemd-boot) sync_systemd=1 ;;
+          limine) sync_limine=1 ;;
+        esac
+      done <<<"$managed"
+    fi
+  fi
+
+  if [ "$saw_managed" -eq 0 ]; then
+    if [ -f "${OMARCHY_BOOT_SYSTEMD_MARKER:-/usr/lib/snapper/plugins/20-omarchy-boot}" ]; then
+      sync_systemd=1
+    else
+      sync_limine=1
+    fi
+  fi
+
+  if [ "$sync_systemd" -eq 1 ] && command -v omarchy-boot-sync >/dev/null 2>&1; then
+    if ! omarchy-boot-sync sync 2>&1; then
+      echo "omarchy-boot-sync sync failed"
+      rc=1
+    fi
+  fi
+
+  if [ "$sync_limine" -eq 1 ] && command -v limine-snapper-sync >/dev/null 2>&1; then
+    if ! limine-snapper-sync 2>&1; then
+      echo "limine-snapper-sync failed"
+      rc=1
+    fi
+  fi
+
+  return "$rc"
+}
 
 trim_csv_field() {
   local v="${1:-}"
@@ -192,77 +261,187 @@ done
 
 if [ "$run_sys_update" -eq 1 ]; then
   echo "@@STEP:sys_update:START"
-  pre_snap_ok=1
-  if command -v snapper >/dev/null 2>&1; then
-    sys_configs_out=""
-    if ! sys_configs_out="$(snapper --csvout list-configs)"; then
-      echo "Failed to inspect Snapper configurations"
-      pre_snap_ok=0
-    else
-      sys_header="$(printf "%s\n" "$sys_configs_out" | head -n 1 | tr -d '\"[:space:]' | tr '[:upper:]' '[:lower:]')"
-      if [[ "$sys_header" != config,subvolume* ]]; then
-        echo "Unexpected output from snapper list-configs"
-        pre_snap_ok=0
-      else
-        root_cfg_rc=0
-        if lookup_config_subvol "root" "$sys_configs_out" >/dev/null; then
-          root_cfg_rc=0
-        else
-          root_cfg_rc=$?
-        fi
-        if [ "$root_cfg_rc" -eq 0 ]; then
-          desc="$(/usr/share/omarchy/bin/omarchy-version 2>/dev/null || echo systemop)"
-          pre_snap_ok=0
-          new_snap=""
-          if new_snap="$(snapper -c root create -c number -d "$desc" -p)"; then
-            snap_id="$(printf "%s\n" "$new_snap" | tail -n 1 | tr -d '[:space:]')"
-            if [[ "$snap_id" =~ ^[0-9]+$ ]] && [ "$snap_id" -gt 0 ]; then
-              echo "Created pre-update snapshot #$snap_id ($desc)"
-              pre_snap_ok=1
-            else
-              echo "Snapper returned an invalid pre-update snapshot ID: $new_snap"
-            fi
-          else
-            echo "Failed to create pre-update Snapper snapshot"
-          fi
-        elif [ "$root_cfg_rc" -ne 1 ]; then
-          echo "Invalid or incomplete Snapper configuration entry for root"
-          pre_snap_ok=0
-        fi
-      fi
-    fi
-  fi
-
-  if [ "$pre_snap_ok" -ne 1 ]; then
-    echo "@@STEP:sys_update:ERROR:Pre-update snapshot failed — upgrade aborted"
+  if [ -e /var/lib/pacman/db.lck ]; then
+    echo "pacman database lock exists (/var/lib/pacman/db.lck)"
+    echo "@@STEP:sys_update:ERROR:pacman database is locked — another package operation is running"
     exit_code=1
   else
-    keyrings=(archlinux-keyring)
-    if pacman -Qq omarchy-keyring >/dev/null 2>&1; then
-      keyrings=(omarchy-keyring archlinux-keyring)
-    fi
-    pacman -Sy --needed --noconfirm "${keyrings[@]}" 2>&1 || true
-    scope=()
-    if [ -d /run/systemd/system ] && [ ! -L /run/systemd/system ] && command -v systemd-run >/dev/null 2>&1; then
-      scope=(systemd-run --scope --quiet --collect)
-    fi
-    if env OMARCHY_UPDATE_PACMAN=1 "${scope[@]}" pacman -Syu --noconfirm --overwrite '/usr/share/omarchy/*' 2>&1; then
-      mapfile -t orphans < <(pacman -Qdtq 2>/dev/null || true)
-      orphan_note=""
-      if [ "${#orphans[@]}" -gt 0 ]; then
-        echo "Removing orphan packages: ${orphans[*]}"
-        if pacman -Rns --noconfirm "${orphans[@]}" 2>&1; then
-          orphan_note=" · ${#orphans[@]} orphan(s) removed"
+    pre_snap_ok=1
+    pre_snap_err="Pre-update snapshot failed — upgrade aborted"
+    if command -v snapper >/dev/null 2>&1; then
+      sys_configs_out=""
+      if ! sys_configs_out="$(snapper --csvout list-configs)"; then
+        echo "Failed to inspect Snapper configurations"
+        pre_snap_ok=0
+      else
+        sys_header="$(printf "%s\n" "$sys_configs_out" | head -n 1 | tr -d '\"[:space:]' | tr '[:upper:]' '[:lower:]')"
+        if [[ "$sys_header" != config,subvolume* ]]; then
+          echo "Unexpected output from snapper list-configs"
+          pre_snap_ok=0
+        else
+          root_cfg_rc=0
+          if lookup_config_subvol "root" "$sys_configs_out" >/dev/null; then
+            root_cfg_rc=0
+          else
+            root_cfg_rc=$?
+          fi
+          if [ "$root_cfg_rc" -eq 0 ]; then
+            desc="$(/usr/share/omarchy/bin/omarchy-version 2>/dev/null || echo systemop)"
+            pre_snap_ok=0
+            new_snap=""
+            if new_snap="$(snapper -c root create -c number -d "$desc" -p)"; then
+              snap_id="$(printf "%s\n" "$new_snap" | tail -n 1 | tr -d '[:space:]')"
+              if [[ "$snap_id" =~ ^[0-9]+$ ]] && [ "$snap_id" -gt 0 ]; then
+                echo "Created pre-update snapshot #$snap_id ($desc)"
+                if is_systemd_boot_managed && [ -f "${OMARCHY_BOOT_SYSTEMD_MARKER:-/usr/lib/snapper/plugins/20-omarchy-boot}" ]; then
+                  boot_entries_file="${OMARCHY_BOOT_STORE:-/var/lib/omarchy/boot}/entries"
+                  if ! command -v omarchy-boot-sync >/dev/null 2>&1 ||
+                    ! omarchy-boot-sync sync 2>&1 ||
+                    ! [ -f "$boot_entries_file" ] ||
+                    ! grep -q "^snapshot-${snap_id}"$'\t' "$boot_entries_file"; then
+                    echo "Failed to publish systemd-boot entry for pre-update snapshot #$snap_id"
+                    pre_snap_err="Pre-update snapshot boot entry failed — upgrade aborted"
+                    pre_snap_ok=0
+                  else
+                    pre_snap_ok=1
+                  fi
+                else
+                  pre_snap_ok=1
+                fi
+              else
+                echo "Snapper returned an invalid pre-update snapshot ID: $new_snap"
+              fi
+            else
+              echo "Failed to create pre-update Snapper snapshot"
+            fi
+          elif [ "$root_cfg_rc" -ne 1 ]; then
+            echo "Invalid or incomplete Snapper configuration entry for root"
+            pre_snap_ok=0
+          fi
         fi
       fi
-      if command -v fwupdmgr >/dev/null 2>&1; then
-        fwupdmgr refresh --force 2>&1 || true
-        fwupdmgr get-updates --no-unreported-check 2>&1 || true
-      fi
-      echo "@@STEP:sys_update:DONE:System up to date${orphan_note}"
-    else
-      echo "@@STEP:sys_update:ERROR:pacman upgrade failed"
+    fi
+
+    if [ "$pre_snap_ok" -ne 1 ]; then
+      echo "@@STEP:sys_update:ERROR:${pre_snap_err}"
       exit_code=1
+    else
+      wkd_helper=""
+      if [ -r /usr/bin/omarchy-update-keyring-wkd-sync ]; then
+        wkd_helper=/usr/bin/omarchy-update-keyring-wkd-sync
+      elif [ -r /usr/share/omarchy/bin/omarchy-update-keyring-wkd-sync ]; then
+        wkd_helper=/usr/share/omarchy/bin/omarchy-update-keyring-wkd-sync
+      fi
+      wkd_ok=1
+      if [ -n "$wkd_helper" ]; then
+        # shellcheck disable=SC1090
+        source "$wkd_helper"
+        if ! pause_keyring_wkd_sync 2>&1; then
+          echo "Failed to pause archlinux-keyring-wkd-sync"
+          wkd_ok=0
+        fi
+      fi
+
+      pre_upgrade_ok="$wkd_ok"
+      pre_upgrade_err="Keyring sync guard failed — upgrade aborted"
+
+      if [ "$pre_upgrade_ok" -eq 1 ] && command -v omarchy-update-repo-priority >/dev/null 2>&1; then
+        if ! omarchy-update-repo-priority 2>&1; then
+          echo "Failed to prioritize Omarchy package repository"
+          pre_upgrade_ok=0
+          pre_upgrade_err="Repository priority update failed — upgrade aborted"
+        fi
+      fi
+
+      if [ "$pre_upgrade_ok" -eq 1 ]; then
+        if command -v omarchy-update-keyring >/dev/null 2>&1; then
+          if ! omarchy-update-keyring 2>&1; then
+            echo "omarchy-update-keyring failed"
+            pre_upgrade_ok=0
+            pre_upgrade_err="Keyring refresh failed — upgrade aborted"
+          fi
+        else
+          keyrings=(archlinux-keyring)
+          if pacman -Qq omarchy-keyring >/dev/null 2>&1; then
+            keyrings=(omarchy-keyring archlinux-keyring)
+          fi
+          if [ "$(uname -m)" = "aarch64" ] && pacman -Qq archlinuxarm-keyring >/dev/null 2>&1; then
+            keyrings+=(archlinuxarm-keyring)
+          fi
+          if ! pacman -Sy --needed --noconfirm "${keyrings[@]}" 2>&1; then
+            echo "Keyring package refresh failed"
+            pre_upgrade_ok=0
+            pre_upgrade_err="Keyring refresh failed — upgrade aborted"
+          fi
+        fi
+      fi
+
+      if [ "$pre_upgrade_ok" -ne 1 ]; then
+        if declare -F resume_keyring_wkd_sync >/dev/null 2>&1; then
+          resume_keyring_wkd_sync 2>/dev/null || true
+        fi
+        echo "@@STEP:sys_update:ERROR:${pre_upgrade_err}"
+        exit_code=1
+      else
+        scope=()
+        if [ -d /run/systemd/system ] && [ ! -L /run/systemd/system ] && command -v systemd-run >/dev/null 2>&1; then
+          scope=(systemd-run --scope --quiet --collect)
+        fi
+        extra_pkgs=()
+        if pacman -Q pinta >/dev/null 2>&1; then
+          extra_pkgs=(--needed dotnet-runtime-10.0)
+        fi
+        pacman_log="$(mktemp)"
+        env OMARCHY_UPDATE_PACMAN=1 "${scope[@]}" pacman -Syu --noconfirm --overwrite '/usr/share/omarchy/*' "${extra_pkgs[@]}" 2>&1 | tee "$pacman_log"
+        pacman_rc="${PIPESTATUS[0]}"
+        if declare -F resume_keyring_wkd_sync >/dev/null 2>&1; then
+          resume_keyring_wkd_sync 2>/dev/null || true
+        fi
+        if [ "$pacman_rc" -eq 0 ]; then
+          mapfile -t orphans < <(pacman -Qdtq 2>/dev/null || true)
+          orphan_note=""
+          if [ "${#orphans[@]}" -gt 0 ]; then
+            echo "Removing orphan packages: ${orphans[*]}"
+            if pacman -Rns --noconfirm "${orphans[@]}" 2>&1; then
+              orphan_note=" · ${#orphans[@]} orphan(s) removed"
+            fi
+          fi
+          if command -v fwupdmgr >/dev/null 2>&1; then
+            fwupdmgr refresh --force 2>&1 || true
+            fwupdmgr get-updates --no-unreported-check 2>&1 || true
+          fi
+          boot_verified=1
+          if [ -f "$pacman_log" ] && grep -Eq '^omarchy-boot-(rebuild: pacman install|sync-initcpio: pacman) hook failed' "$pacman_log"; then
+            echo "Detected pacman boot hook failure during upgrade"
+            boot_verified=0
+          fi
+          if command -v omarchy-update-boot >/dev/null 2>&1; then
+            if ! omarchy-update-boot 2>&1; then
+              echo "omarchy-update-boot verification failed"
+              boot_verified=0
+            fi
+          fi
+          if is_systemd_boot_managed && command -v omarchy-boot-sync >/dev/null 2>&1; then
+            if ! omarchy-boot-sync verify 2>&1; then
+              echo "omarchy-boot-sync verify failed"
+              boot_verified=0
+            fi
+          fi
+          rm -f -- "$pacman_log" 2>/dev/null || true
+          pacman_log=""
+          if [ "$boot_verified" -ne 1 ]; then
+            echo "@@STEP:sys_update:ERROR:Boot verification failed — do not reboot"
+            exit_code=1
+          else
+            echo "@@STEP:sys_update:DONE:System up to date${orphan_note}"
+          fi
+        else
+          rm -f -- "$pacman_log" 2>/dev/null || true
+          pacman_log=""
+          echo "@@STEP:sys_update:ERROR:pacman upgrade failed"
+          exit_code=1
+        fi
+      fi
     fi
   fi
 fi
@@ -273,7 +452,7 @@ if [ "$run_pkg_journal" -eq 1 ]; then
     paccache -rk0 2>&1 || true
     paccache -ruk0 2>&1 || true
   fi
-  if [ -d /var/cache/pacman/pkg ]; then
+  if [ -d /var/cache/pacman/pkg ] && [ ! -L /var/cache/pacman/pkg ] && [ ! -e /var/lib/pacman/db.lck ]; then
     find /var/cache/pacman/pkg -maxdepth 1 -type d -name 'download-*' -exec rm -rf {} + 2>/dev/null || true
   fi
   journalctl --vacuum-time=7d --vacuum-size=50M 2>&1 || true
@@ -418,10 +597,9 @@ if [ "$run_snapshots" -eq 1 ]; then
             fi
           done
         done
-        if [ "$deleted_total" -gt 0 ] && command -v limine-snapper-sync >/dev/null 2>&1; then
-          if ! limine-snapper-sync 2>&1; then
+        if [ "$deleted_total" -gt 0 ]; then
+          if ! sync_boot_entries; then
             sync_failed=1
-            echo "limine-snapper-sync failed"
           fi
         fi
         if [ "$failed_total" -gt 0 ] && [ "$deleted_total" -eq 0 ]; then
@@ -431,7 +609,7 @@ if [ "$run_snapshots" -eq 1 ]; then
           echo "@@STEP:snapshots:WARN:Deleted $deleted_total, failed $failed_total ($preserved_total preserved)"
           exit_code=1
         elif [ "$sync_failed" -ne 0 ]; then
-          echo "@@STEP:snapshots:WARN:Deleted $deleted_total, Limine sync failed"
+          echo "@@STEP:snapshots:WARN:Deleted $deleted_total, boot entry sync failed"
         elif [ "$deleted_total" -gt 0 ]; then
           echo "@@STEP:snapshots:DONE:Deleted $deleted_total, preserved $preserved_total"
         elif [ "$preserved_total" -gt 0 ]; then
