@@ -356,7 +356,7 @@ if [ "$run_sys_update" -eq 1 ]; then
 
       if [ "$pre_upgrade_ok" -eq 1 ]; then
         if command -v omarchy-update-keyring >/dev/null 2>&1; then
-          if ! omarchy-update-keyring 2>&1; then
+          if ! env OMARCHY_PATH="${OMARCHY_PATH:-/usr/share/omarchy}" omarchy-update-keyring 2>&1; then
             echo "omarchy-update-keyring failed"
             pre_upgrade_ok=0
             pre_upgrade_err="Keyring refresh failed — upgrade aborted"
@@ -408,12 +408,12 @@ if [ "$run_sys_update" -eq 1 ]; then
             fwupdmgr get-updates --no-unreported-check 2>&1 || true
           fi
           boot_verified=1
-          if [ -f "$pacman_log" ] && grep -Eq '^omarchy-boot-(rebuild: pacman install|sync-initcpio: pacman) hook failed' "$pacman_log"; then
+          if [ -f "$pacman_log" ] && grep -Eq '(^omarchy-boot-(rebuild: pacman install|sync-initcpio: pacman) hook failed|^Boot hook .+ failed \(|^mkinitcpio failed for kernel )' "$pacman_log"; then
             echo "Detected pacman boot hook failure during upgrade"
             boot_verified=0
           fi
           if command -v omarchy-update-boot >/dev/null 2>&1; then
-            if ! omarchy-update-boot 2>&1; then
+            if ! env OMARCHY_PATH="${OMARCHY_PATH:-/usr/share/omarchy}" omarchy-update-boot 2>&1; then
               echo "omarchy-update-boot verification failed"
               boot_verified=0
             fi

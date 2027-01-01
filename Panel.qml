@@ -234,6 +234,14 @@ Panel {
       snapshotPlanChangedNotice = true
       return
     }
+    if (trimmed === "@@AUTH_START") {
+      waitingForAuth = true
+      return
+    }
+    if (trimmed === "@@AUTH_END") {
+      waitingForAuth = false
+      return
+    }
     if (trimmed.indexOf("@@STEP:") === 0) {
       var parts = trimmed.split(":")
       if (parts.length >= 3) {
@@ -612,7 +620,8 @@ Panel {
         else if (root.running) root.cancelMaintenance()
         else root.startMaintenance()
       }
-      onTextKey: function(t) {
+      onTextKey: function(t, modifiers) {
+        if (modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier)) return
         var k = String(t || "").toLowerCase()
         if (k === "r") {
           root.refreshStats()
@@ -679,6 +688,7 @@ Panel {
 
             Button {
               text: strings.t("action.refresh")
+              foreground: Commons.Color.popups.text
               bordered: true
               enabled: !root.scanning
               onClicked: root.refreshStats()
@@ -686,6 +696,7 @@ Panel {
 
             Button {
               text: strings.t("action.log")
+              foreground: Commons.Color.popups.text
               bordered: true
               active: root.showLog
               onClicked: root.showLog = !root.showLog
@@ -1265,6 +1276,7 @@ Panel {
 
               Button {
                 text: strings.t("plan.cancel")
+                foreground: Commons.Color.popups.text
                 bordered: true
                 onClicked: root.cancelSnapshotPlan()
               }
@@ -1272,6 +1284,7 @@ Panel {
               Button {
                 visible: !root.loadingSnapshotPlan && (root.snapshotPlanNeedsPrivilege || root.snapshotPlanAuthCancelled) && root.selectedSnapperConfigs.length > 0 && !root.snapshotPlanSnapperMissing && !root.snapshotPlanHelperOutdated
                 text: strings.t("plan.loadAdminPreview")
+                foreground: Commons.Color.popups.text
                 bordered: true
                 selected: true
                 onClicked: root.requestPrivilegedSnapshotPlan()
@@ -1279,6 +1292,7 @@ Panel {
 
               Button {
                 text: strings.t("plan.confirm")
+                foreground: Commons.Color.popups.text
                 bordered: true
                 selected: root.snapshotPlanReady
                 enabled: root.snapshotPlanReady
@@ -1359,6 +1373,7 @@ Panel {
           Button {
             id: runButton
             text: root.running ? strings.t("action.cancel") : strings.t("action.run")
+            foreground: Commons.Color.popups.text
             bordered: true
             selected: !root.running
             enabled: root.running || root.hasSelectedTasks

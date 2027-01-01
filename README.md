@@ -82,6 +82,9 @@ omarchy-shell viper1d.systemop refresh
 
 ## Latest Changes & Updates
 
+- **v1.0.5 — Omarchy 4.6.3/4.7 RC Hardening & Popup Palette Polish:**
+  - Hardened `helpers/systemop-maintenance` to pass `OMARCHY_PATH` when invoking `omarchy-update-keyring` and `omarchy-update-boot` under `pkexec` (fixing `aarch64` keyring fallback) and expanded boot-hook failure detection to catch both `4.6.3-1` (`Boot hook ... failed`, `mkinitcpio failed for kernel`) and `4.7 RC` messages.
+  - Added `foreground: Commons.Color.popups.text` to panel buttons for legible contrast under custom `theme.toml` `[popups]` palettes, yielded Polkit focus during AUR `pkexec` installs (`@@AUTH_START`/`@@AUTH_END`), and ignored Ctrl/Alt/Meta modified keystrokes in `onTextKey`.
 - **v1.0.4 — Pacman Conflict Fix & Actionable Upgrade Errors:**
   - Removed the obsolete `pinta` -> `--needed dotnet-runtime-10.0` injection in `helpers/systemop-maintenance` that conflicted with `dotnet-runtime` (which provides and conflicts with `dotnet-runtime-10.0`) and caused `--noconfirm` upgrades to abort.
   - Pinned `LC_ALL=C` on `pacman -Syu` (matching `omarchy-update-system-pkgs`) and surfaced clearer error hints on failure (`pacman package conflict — run omarchy update`, `pacman file conflict — run omarchy update`, `pacman database locked — see Log`, or `pacman upgrade failed — see Log`).
