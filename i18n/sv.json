@@ -68,6 +68,7 @@
   "status.failed": "Misslyckades",
   "polkit.reason": "SystemOP behöver administratörsbehörighet för att köra systemunderhåll",
   "polkit.previewReason": "SystemOP behöver skrivskyddad administratörsbehörighet för att förhandsgranska Snapper-snapshots",
+  "polkit.verifyBootReason": "SystemOP behöver administratörsbehörighet för att verifiera startkonfigurationen efter uppdateringar",
   "log.empty": "Ingen utdata ännu.",
   "snapshots.configsLabel": "Konfigurationer:",
   "snapshots.noConfigs": "Inga Snapper-konfigurationer hittades",

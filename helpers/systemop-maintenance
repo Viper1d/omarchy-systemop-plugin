@@ -2,11 +2,11 @@
 # SystemOP trusted privileged maintenance helper.
 # Must be installed root-owned (0755) at /usr/lib/systemop/systemop-maintenance.
 # Accepts ONLY validated task flags and approved snapshot plan data arguments.
-# SYSTEMOP_HELPER_API=3
+# SYSTEMOP_HELPER_API=4
 set -u
 
 if [ "${1:-}" = "--api-version" ] && [ "$#" -eq 1 ]; then
-  echo "3"
+  echo "4"
   exit 0
 fi
 
@@ -14,6 +14,7 @@ run_sys_update=0
 run_pkg_journal=0
 run_snapshots=0
 run_trim_health=0
+run_verify_boot=0
 APPROVED_ENTRIES=()
 exit_code=0
 pacman_log=""
@@ -40,6 +41,30 @@ is_systemd_boot_managed() {
     fi
   fi
   return 1
+}
+
+verify_boot_state() {
+  local log_file="${1:-}"
+  local ok=1
+
+  if [ -n "$log_file" ] && [ -f "$log_file" ] && grep -Eq '(^omarchy-boot-(rebuild: pacman install|sync-initcpio: pacman) hook failed|^Boot hook .+ failed \(|^mkinitcpio failed for kernel )' "$log_file"; then
+    echo "Detected boot hook failure during upgrade"
+    ok=0
+  fi
+  if command -v omarchy-update-boot >/dev/null 2>&1; then
+    if ! env OMARCHY_PATH="${OMARCHY_PATH:-/usr/share/omarchy}" omarchy-update-boot 2>&1; then
+      echo "omarchy-update-boot verification failed"
+      ok=0
+    fi
+  fi
+  if is_systemd_boot_managed && command -v omarchy-boot-sync >/dev/null 2>&1; then
+    if ! omarchy-boot-sync verify 2>&1; then
+      echo "omarchy-boot-sync verify failed"
+      ok=0
+    fi
+  fi
+
+  [ "$ok" -eq 1 ]
 }
 
 sync_boot_entries() {
@@ -239,6 +264,10 @@ while [ "$#" -gt 0 ]; do
       run_trim_health=1
       shift
       ;;
+    --verify-boot)
+      run_verify_boot=1
+      shift
+      ;;
     --snapshots-plan)
       if [ "$#" -lt 2 ]; then
         echo "Missing argument for --snapshots-plan" >&2
@@ -408,21 +437,8 @@ if [ "$run_sys_update" -eq 1 ]; then
             fwupdmgr get-updates --no-unreported-check 2>&1 || true
           fi
           boot_verified=1
-          if [ -f "$pacman_log" ] && grep -Eq '(^omarchy-boot-(rebuild: pacman install|sync-initcpio: pacman) hook failed|^Boot hook .+ failed \(|^mkinitcpio failed for kernel )' "$pacman_log"; then
-            echo "Detected pacman boot hook failure during upgrade"
+          if ! verify_boot_state "$pacman_log"; then
             boot_verified=0
-          fi
-          if command -v omarchy-update-boot >/dev/null 2>&1; then
-            if ! env OMARCHY_PATH="${OMARCHY_PATH:-/usr/share/omarchy}" omarchy-update-boot 2>&1; then
-              echo "omarchy-update-boot verification failed"
-              boot_verified=0
-            fi
-          fi
-          if is_systemd_boot_managed && command -v omarchy-boot-sync >/dev/null 2>&1; then
-            if ! omarchy-boot-sync verify 2>&1; then
-              echo "omarchy-boot-sync verify failed"
-              boot_verified=0
-            fi
           fi
           rm -f -- "$pacman_log" 2>/dev/null || true
           pacman_log=""
@@ -608,6 +624,12 @@ if [ "$run_snapshots" -eq 1 ]; then
           if ! sync_boot_entries; then
             sync_failed=1
           fi
+          if [ "$run_sys_update" -eq 1 ]; then
+            if [ "$sync_failed" -ne 0 ] || ! verify_boot_state; then
+              echo "@@STEP:sys_update:ERROR:Boot verification failed — do not reboot"
+              exit_code=1
+            fi
+          fi
         fi
         if [ "$failed_total" -gt 0 ] && [ "$deleted_total" -eq 0 ]; then
           echo "@@STEP:snapshots:ERROR:Failed to delete $failed_total snapshot(s)"
@@ -656,6 +678,13 @@ if [ "$run_trim_health" -eq 1 ]; then
   else
     IFS=', '
     echo "@@STEP:trim_health:WARN:${warnings[*]}"
+  fi
+fi
+
+if [ "$run_verify_boot" -eq 1 ]; then
+  if ! verify_boot_state; then
+    echo "@@STEP:sys_update:ERROR:Boot verification failed — do not reboot"
+    exit_code=1
   fi
 fi
 

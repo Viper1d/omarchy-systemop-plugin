@@ -260,7 +260,10 @@ Panel {
           if (id === "sys_update" && phase !== 3) sysUpdateSucceeded = false
           setTaskState(id, "warning", msg !== "" ? msg : strings.t("status.completedWarn"))
         } else if (action === "ERROR") {
-          if (id === "sys_update") sysUpdateSucceeded = false
+          if (id === "sys_update") {
+            sysUpdateSucceeded = false
+            rebootRecommended = false
+          }
           setTaskState(id, "error", msg !== "" ? msg : strings.t("status.failed"))
         }
       }
@@ -406,7 +409,7 @@ Panel {
       "/bin/bash", "-c",
       'if command -v omarchy-update-lock >/dev/null 2>&1 && ! omarchy-update-lock held 2>/dev/null; then exec omarchy-update-lock run /bin/bash -c "$1"; else exec /bin/bash -c "$1"; fi',
       "_",
-      Model.buildPostUpdateScript()
+      Model.buildPostUpdateScript(strings.t("polkit.verifyBootReason"))
     ]
     workerProc.running = true
   }
@@ -558,6 +561,16 @@ Panel {
             if (root.tasks[k].id === rid && (root.tasks[k].status === "idle" || root.tasks[k].status === "running")) {
               root.setTaskState(rid, "error", strings.t("status.failed"))
             }
+          }
+        }
+        root.finishMaintenance(false, "")
+        return
+      }
+      if (root.phase === 3 && exitCode !== 0) {
+        root.rebootRecommended = false
+        for (var p = 0; p < root.tasks.length; p++) {
+          if (root.tasks[p].id === "sys_update" && root.tasks[p].status !== "error") {
+            root.setTaskState("sys_update", "error", strings.t("status.failed"))
           }
         }
         root.finishMaintenance(false, "")

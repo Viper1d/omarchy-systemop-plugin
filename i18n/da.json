@@ -68,6 +68,7 @@
   "status.failed": "Fejlede",
   "polkit.reason": "SystemOP kræver administratoradgang for at køre systemvedligeholdelse",
   "polkit.previewReason": "SystemOP kræver skrivebeskyttet administratoradgang for at forhåndsvise Snapper-snapshots",
+  "polkit.verifyBootReason": "SystemOP kræver administratoradgang for at verificere opstartskonfigurationen efter opdateringer",
   "log.empty": "Ingen output endnu.",
   "snapshots.configsLabel": "Konfigurationer:",
   "snapshots.noConfigs": "Ingen Snapper-konfigurationer fundet",

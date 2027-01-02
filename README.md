@@ -16,7 +16,7 @@ Pure-QML bar widget and keyboard-driven maintenance panel for the [Omarchy](http
 - **Six Maintenance Tasks:**
   1. **User & Browser Caches:** Chrome disk/code caches (without touching profiles), `tracker3`, Omarchy temp files, `yay`, `mise`, `pip`, thumbnails, and old Omarchy `mise` tool versions.
   2. **Update mise Tools:** Upgrades active `mise`-managed CLI tools.
-  3. **System, AUR & Firmware Updates:** Acquires `omarchy-update-lock`, creates a pre-update Snapper snapshot (with `systemd-boot` entry verification when managed), runs `omarchy-update-repo-priority` (Omarchy 4.7+), refreshes keyrings fail-closed via `omarchy-update-keyring`, runs `OMARCHY_UPDATE_PACMAN=1 pacman -Syu` in a systemd scope, removes orphans, verifies the boot chain (`omarchy-update-boot` / `omarchy-boot-sync verify`), updates AUR packages (skipping repo-origin foreign packages), runs Omarchy migrations, and checks firmware (`fwupdmgr`).
+  3. **System, AUR & Firmware Updates:** Acquires `omarchy-update-lock`, creates a pre-update Snapper snapshot (with `systemd-boot` entry verification when managed), runs `omarchy-update-repo-priority` (Omarchy 4.7+), refreshes keyrings fail-closed via `omarchy-update-keyring`, runs `OMARCHY_UPDATE_PACMAN=1 pacman -Syu` in a systemd scope, removes orphans, updates AUR packages (skipping repo-origin foreign packages), runs Omarchy migrations, verifies the final boot chain (`omarchy-update-boot` / `omarchy-boot-sync verify`) after upgrades, migrations, and snapshot pruning before clearing the update badge or recommending reboot, and checks firmware (`fwupdmgr`).
   4. **Pacman Cache & Journal Cleanup:** `paccache -rk0` / `-ruk0` and systemd journal vacuum (`7d` / `50 MB`).
   5. **Prune Snapper Snapshots *(off by default)*:** Scoped to explicitly selected Snapper configurations (defaults to `root` only), prunes only older automatic (`number`/`timeline`) snapshots while preserving manual snapshots, `important=yes`, the booted snapshot, and the latest automatic snapshot. Requires a preview and confirmation of the exact snapshot IDs before deletion, rechecks for plan drift at execution time, reports actual deletion results, and syncs managed boot entries (`systemd-boot` and/or Limine).
   6. **SSD TRIM & System Health:** Runs `fstrim -av` and verifies `btrfs device stats /`, `pacman -Dk`, and systemd units.
@@ -50,7 +50,7 @@ omarchy plugin update viper1d.systemop
 ~/.config/omarchy/plugins/viper1d.systemop/bin/install-helpers
 ```
 
-SystemOP verifies the installed helper API version (`SYSTEMOP_HELPER_API=3`) before running privileged operations and refuses to execute older or incompatible helpers. Always re-run `bin/install-helpers` (or update the `systemop` package) when a release bumps the helper API version.
+SystemOP verifies the installed helper API version (`SYSTEMOP_HELPER_API=4`) before running privileged operations and refuses to execute older or incompatible helpers. Always re-run `bin/install-helpers` (or update the `systemop` package) when a release bumps the helper API version.
 
 ### Uninstall
 
@@ -82,6 +82,10 @@ omarchy-shell viper1d.systemop refresh
 
 ## Latest Changes & Updates
 
+- **v1.0.6 — Final Boot Verification After AUR & Migrations (`SYSTEMOP_HELPER_API=4`):**
+  - Bumped trusted helper API to `SYSTEMOP_HELPER_API=4` and added a shared `verify_boot_state()` helper plus `--verify-boot` flag in `helpers/systemop-maintenance`.
+  - Updated `buildPostUpdateScript()` in `Model.js` to capture AUR/migration output, scan for boot-hook failures, and re-run `systemop-maintenance --verify-boot` whenever AUR upgrades or migrations ran—aborting with an error and suppressing badge clear / reboot recommendation if final boot verification fails.
+  - Also re-verifies the boot chain in `helpers/systemop-maintenance` when snapshots are pruned during the same run as `--sys-update`, and clears `rebootRecommended` on `sys_update` errors or non-zero post-update exits in `Panel.qml`.
 - **v1.0.5 — Omarchy 4.6.3/4.7 RC Hardening & Popup Palette Polish:**
   - Hardened `helpers/systemop-maintenance` to pass `OMARCHY_PATH` when invoking `omarchy-update-keyring` and `omarchy-update-boot` under `pkexec` (fixing `aarch64` keyring fallback) and expanded boot-hook failure detection to catch both `4.6.3-1` (`Boot hook ... failed`, `mkinitcpio failed for kernel`) and `4.7 RC` messages.
   - Added `foreground: Commons.Color.popups.text` to panel buttons for legible contrast under custom `theme.toml` `[popups]` palettes, yielded Polkit focus during AUR `pkexec` installs (`@@AUTH_START`/`@@AUTH_END`), and ignored Ctrl/Alt/Meta modified keystrokes in `onTextKey`.

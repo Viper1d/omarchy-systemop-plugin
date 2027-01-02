@@ -68,6 +68,7 @@
   "status.failed": "Failed",
   "polkit.reason": "SystemOP needs administrator access to run system maintenance",
   "polkit.previewReason": "SystemOP needs read-only administrator access to preview Snapper snapshots",
+  "polkit.verifyBootReason": "SystemOP needs administrator access to verify the boot configuration after updates",
   "log.empty": "No output yet.",
   "snapshots.configsLabel": "Configs:",
   "snapshots.noConfigs": "No Snapper configs found",

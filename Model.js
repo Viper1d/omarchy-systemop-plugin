@@ -2,7 +2,7 @@
 
 var SNAPSHOT_PREVIEW_HELPER = "/usr/lib/systemop/systemop-snapshot-preview"
 var MAINTENANCE_HELPER = "/usr/lib/systemop/systemop-maintenance"
-var HELPER_API_VERSION = "3"
+var HELPER_API_VERSION = "4"
 
 function trustedHelperCheckSnippet() {
   return [
@@ -673,10 +673,22 @@ function buildRootMaintenanceCommand(taskIds, options, reasonText) {
   return lines.join("\n")
 }
 
-function buildPostUpdateScript() {
+function buildPostUpdateScript(verifyBootReason) {
+  var safeReason = sanitizePlainText(
+    verifyBootReason || "SystemOP needs administrator access to verify the boot configuration after updates"
+  ).replace(/'/g, "")
   return [
     'set -u',
     'unset GOROOT GOBIN',
+    trustedHelperCheckSnippet(),
+    'post_log="$(mktemp)"',
+    'cleanup_post_update() {',
+    '  if [ -n "${post_log:-}" ]; then',
+    '    rm -f -- "$post_log" 2>/dev/null || true',
+    '    post_log=""',
+    '  fi',
+    '}',
+    'trap cleanup_post_update EXIT',
     'is_repo_origin() {',
     '  local validated="$1" packager="$2"',
     '  if [ "$validated" != "None" ]; then return 0; fi',
@@ -687,6 +699,7 @@ function buildPostUpdateScript() {
     '}',
     'post_ok=1',
     'post_notes=()',
+    'ran_post_changes=0',
     'if command -v yay >/dev/null 2>&1; then',
     '  foreign_info="$(COLUMNS=0 LC_ALL=C pacman -Qmi 2>/dev/null || true)"',
     '  if [ -n "$foreign_info" ]; then',
@@ -723,15 +736,16 @@ function buildPostUpdateScript() {
     '      if ! command -v omarchy-pkg-aur-accessible >/dev/null 2>&1 || omarchy-pkg-aur-accessible 2>/dev/null; then',
     '        ignore_pkgs="gcc14,gcc14-libs${skipped_list:+,$skipped_list}"',
     '        if yay -Qua --ignore "$ignore_pkgs" >/dev/null 2>&1; then',
+    '          ran_post_changes=1',
     '          echo "Updating AUR packages..."',
     '          echo "@@AUTH_START"',
-    '          if ! yay -Sua --noconfirm --cleanafter --sudo pkexec --ignore "$ignore_pkgs" 2>&1; then',
-    '            echo "@@AUTH_END"',
+    '          env LC_ALL=C yay -Sua --noconfirm --cleanafter --sudo pkexec --ignore "$ignore_pkgs" 2>&1 | tee -a "$post_log"',
+    '          aur_rc="${PIPESTATUS[0]}"',
+    '          echo "@@AUTH_END"',
+    '          if [ "$aur_rc" -ne 0 ]; then',
     '            echo "AUR upgrade failed"',
     '            post_ok=0',
     '            post_notes+=("AUR upgrade failed")',
-    '          else',
-    '            echo "@@AUTH_END"',
     '          fi',
     '        fi',
     '      else',
@@ -744,13 +758,48 @@ function buildPostUpdateScript() {
     'fi',
     'if command -v omarchy-migrate >/dev/null 2>&1; then',
     '  if omarchy-migrate --pending >/dev/null 2>&1; then',
+    '    ran_post_changes=1',
     '    echo "Running pending Omarchy migrations..."',
-    '    if ! omarchy-migrate 2>&1; then',
+    '    omarchy-migrate 2>&1 | tee -a "$post_log"',
+    '    mig_rc="${PIPESTATUS[0]}"',
+    '    if [ "$mig_rc" -ne 0 ]; then',
     '      echo "Omarchy migrations failed"',
     '      post_ok=0',
     '      post_notes+=("migrations failed")',
     '    fi',
     '  fi',
+    'fi',
+    'boot_verified=1',
+    'if [ "$ran_post_changes" -eq 1 ]; then',
+    '  if [ -f "$post_log" ] && grep -Eq \'(^omarchy-boot-(rebuild: pacman install|sync-initcpio: pacman) hook failed|^Boot hook .+ failed \\(|^mkinitcpio failed for kernel )\' "$post_log"; then',
+    '    echo "Detected boot hook failure during post-update step"',
+    '    boot_verified=0',
+    '  fi',
+    '  if [ "$boot_verified" -eq 1 ]; then',
+    '    if ! is_trusted_helper "' + MAINTENANCE_HELPER + '"; then',
+    '      echo "Trusted root-owned helper missing or untrusted: ' + MAINTENANCE_HELPER + '"',
+    '      boot_verified=0',
+    '    elif ! is_compatible_helper "' + MAINTENANCE_HELPER + '" "' + HELPER_API_VERSION + '"; then',
+    '      echo "Outdated or incompatible root helper (expected API ' + HELPER_API_VERSION + '): ' + MAINTENANCE_HELPER + '"',
+    '      boot_verified=0',
+    '    else',
+    '      echo "Verifying final boot state..."',
+    '      if command -v omarchy-shell >/dev/null 2>&1; then',
+    '        omarchy-shell -q omarchy.polkit expect "' + MAINTENANCE_HELPER + ' --verify-boot" \'' + safeReason + '\' >/dev/null 2>&1 || true',
+    '      fi',
+    '      echo "@@AUTH_START"',
+    '      if ! pkexec "' + MAINTENANCE_HELPER + '" --verify-boot; then',
+    '        echo "@@AUTH_END"',
+    '        boot_verified=0',
+    '      else',
+    '        echo "@@AUTH_END"',
+    '      fi',
+    '    fi',
+    '  fi',
+    'fi',
+    'if [ "$boot_verified" -ne 1 ]; then',
+    '  echo "@@STEP:sys_update:ERROR:Boot verification failed — do not reboot"',
+    '  exit 1',
     'fi',
     'if [ "$post_ok" -eq 1 ]; then',
     '  if command -v omarchy-shell >/dev/null 2>&1; then',
